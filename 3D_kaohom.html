@@ -1,0 +1,2476 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ภารกิจกู้ชีพตลาดชุมชน 3D - Community Market Rescue Game</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Prompt & Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Prompt:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        html, body {
+            font-family: 'Prompt', 'Inter', sans-serif;
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            background-color: #0f172a;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            overscroll-behavior: none;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100dvh;
+            z-index: 1;
+            touch-action: none;
+        }
+        #canvas-container canvas {
+            touch-action: none;
+            display: block;
+            width: 100% !important;
+            height: 100% !important;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.88);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+        }
+        .game-btn {
+            transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.15s ease, box-shadow 0.15s ease;
+            touch-action: manipulation;
+        }
+        .game-btn:hover:not(:disabled) {
+            filter: brightness(1.08);
+        }
+        .game-btn:active:not(:disabled) {
+            transform: scale(0.94);
+        }
+        .game-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+        /* Floating 3D World Bubbles */
+        .floating-label {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: auto;
+            z-index: 15;
+            transition: transform 0.15s ease;
+        }
+        .floating-label:active {
+            transform: translate(-50%, -105%) scale(0.95);
+        }
+        .bubble-btn {
+            background: rgba(255, 255, 255, 0.96);
+            color: #0f172a;
+            border-radius: 9999px;
+            padding: 5px 11px;
+            font-size: 11px;
+            font-weight: 700;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+            border: 2px solid #f59e0b;
+            white-space: nowrap;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .bubble-btn.urgent {
+            background: #fef2f2;
+            border-color: #ef4444;
+            color: #b91c1c;
+            animation: bounceUrgent 0.9s infinite alternate;
+        }
+        .bubble-btn.customer-need {
+            background: #ecfdf5;
+            border-color: #10b981;
+            color: #065f46;
+            animation: floatGentle 1.6s ease-in-out infinite alternate;
+        }
+        @keyframes bounceUrgent {
+            from { transform: translateY(0px) scale(1); }
+            to { transform: translateY(-5px) scale(1.05); }
+        }
+        @keyframes floatGentle {
+            from { transform: translateY(0px); }
+            to { transform: translateY(-4px); }
+        }
+        /* Floating Coin / Score Popups */
+        .score-popup {
+            position: absolute;
+            pointer-events: none;
+            font-weight: 800;
+            font-size: 14px;
+            color: #fbbf24;
+            text-shadow: 0 2px 6px rgba(0,0,0,0.9);
+            z-index: 30;
+            animation: floatUpFade 1.2s ease-out forwards;
+        }
+        @keyframes floatUpFade {
+            0% { opacity: 1; transform: translate(-50%, 0) scale(0.85); }
+            25% { opacity: 1; transform: translate(-50%, -14px) scale(1.1); }
+            100% { opacity: 0; transform: translate(-50%, -44px) scale(0.95); }
+        }
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.4); border-radius: 99px; }
+    </style>
+</head>
+<body class="text-slate-100">
+
+    <!-- 3D Game Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- Interactive 3D World Overlay Layer (Customer Needs, Stall Alerts, Garden & Kitchen Actions) -->
+    <div id="world-overlay" class="fixed inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+    <!-- Floating Coin & Feedback Layer -->
+    <div id="popup-layer" class="fixed inset-0 pointer-events-none z-30 overflow-hidden"></div>
+
+    <!-- Top Compact Mobile-First Game HUD -->
+    <header class="fixed top-2 left-2 right-2 z-20 flex flex-col gap-1.5 pointer-events-none max-w-5xl mx-auto">
+        <!-- Row 1: Day/Time, Wallet, Fresh Basket & Controls -->
+        <div class="glass-panel rounded-2xl px-2.5 py-2 flex items-center justify-between gap-1.5 pointer-events-auto">
+            <!-- Day & Time -->
+            <div class="flex items-center gap-2 shrink-0">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 flex flex-col items-center justify-center text-slate-950 font-extrabold shadow-md leading-none">
+                    <span class="text-[8px] uppercase">วันที่</span>
+                    <span id="hud-day" class="text-sm">1/5</span>
+                </div>
+                <div>
+                    <div id="hud-time-label" class="text-[11px] sm:text-xs font-bold text-amber-300 leading-tight">☀️ ช่วงเช้า</div>
+                    <div class="w-16 sm:w-24 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+                        <div id="hud-day-progress" class="h-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-200" style="width: 0%;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Wallet + Basket + Quick Action Controls -->
+            <div class="flex items-center gap-1.5">
+                <!-- Wallet Pill -->
+                <div class="bg-slate-900/90 border border-amber-400/40 rounded-xl px-2 py-1 flex items-center gap-1">
+                    <span class="text-sm">💰</span>
+                    <div>
+                        <div class="text-[8px] text-slate-400 leading-none">งบพัฒนา</div>
+                        <div id="hud-wallet" class="text-xs sm:text-sm font-extrabold text-amber-400 leading-tight">฿2,500</div>
+                    </div>
+                </div>
+
+                <!-- Fresh Harvest / Cooked Basket Pill -->
+                <div class="bg-slate-900/90 border border-emerald-400/40 rounded-xl px-2 py-1 flex items-center gap-1" title="วัตถุดิบสดและอาหารปรุงเสร็จในตะกร้า">
+                    <span class="text-sm">🧺</span>
+                    <div>
+                        <div class="text-[8px] text-slate-400 leading-none">ตะกร้าสด</div>
+                        <div class="text-xs font-extrabold text-emerald-400 leading-tight">
+                            🥬<span id="hud-veggies">0</span> 🍲<span id="hud-dishes">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Camera Reset Button -->
+                <button id="btn-reset-cam" class="game-btn w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-xs cursor-pointer" title="มุมกล้องภาพรวม">
+                    🎥
+                </button>
+
+                <!-- Game Speed Toggle -->
+                <button id="btn-speed" class="game-btn h-8 px-2 rounded-xl bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 cursor-pointer">
+                    ▶️ 1x
+                </button>
+
+                <!-- Sound Toggle -->
+                <button id="btn-sound" class="game-btn w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-xs cursor-pointer" title="เปิด/ปิดเสียง">
+                    🔊
+                </button>
+            </div>
+        </div>
+
+        <!-- Row 2: Compact Mission Progress Strip -->
+        <div class="glass-panel rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 pointer-events-auto text-[11px] sm:text-xs">
+            <div class="flex items-center gap-2 sm:gap-4 flex-wrap">
+                <div class="flex items-center gap-1">
+                    <span class="text-slate-400">ยอดขาย:</span>
+                    <span id="hud-total-sales" class="font-extrabold text-emerald-400">฿0</span>
+                    <span class="text-slate-500">/ ฿15k</span>
+                </div>
+                <div class="flex items-center gap-1">
+                    <span class="text-slate-400">ลูกค้าใหม่:</span>
+                    <span id="hud-new-customers" class="font-extrabold text-sky-400">0</span>
+                    <span class="text-slate-500">/ 35</span>
+                </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <span class="hidden sm:inline text-slate-400">ความคึกคัก:</span>
+                <div class="w-14 sm:w-20 h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="hud-popularity-bar" class="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 transition-all duration-300" style="width: 15%;"></div>
+                </div>
+                <span id="hud-popularity" class="font-bold text-amber-300 text-[11px]">15%</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Bottom Thumb-Friendly Control Drawer (Mobile-First Responsive) -->
+    <section id="bottom-drawer" class="fixed bottom-2 left-2 right-2 z-20 pointer-events-none flex flex-col items-center">
+        <div class="glass-panel rounded-3xl p-2.5 sm:p-3.5 w-full max-w-3xl pointer-events-auto transition-all duration-200">
+            <!-- Quick Stall Switcher Pills + Drawer Toggle -->
+            <div class="flex items-center justify-between gap-1 mb-2 pb-1.5 border-b border-slate-800/90">
+                <div id="stall-quick-tabs" class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    <button type="button" data-stall-idx="0" class="stall-tab px-2.5 py-1 rounded-xl text-[11px] font-bold bg-amber-500 text-slate-950 whitespace-nowrap cursor-pointer">1.ป้าศรี</button>
+                    <button type="button" data-stall-idx="1" class="stall-tab px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-800 text-slate-300 whitespace-nowrap cursor-pointer">2.ลุงหมาย</button>
+                    <button type="button" data-stall-idx="2" class="stall-tab px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-800 text-slate-300 whitespace-nowrap cursor-pointer">3.น้องแพรว</button>
+                    <button type="button" data-stall-idx="3" class="stall-tab px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-800 text-slate-300 whitespace-nowrap cursor-pointer">4.เฮียตี๋</button>
+                </div>
+                <button type="button" id="btn-toggle-drawer" class="px-2 py-1 rounded-xl bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-300 shrink-0 cursor-pointer">
+                    ▼ ย่อแผง
+                </button>
+            </div>
+
+            <!-- Selected Stall Header & Primary Action Buttons -->
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <div id="panel-stall-icon" class="w-10 h-10 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-xl shrink-0">
+                        🍜
+                    </div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                            <h2 id="panel-stall-name" class="text-sm sm:text-base font-extrabold text-white truncate">ร้านก๋วยเตี๋ยวป้าศรี</h2>
+                            <span id="panel-stall-sales" class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold shrink-0">฿0</span>
+                        </div>
+                        <p id="panel-stall-problem" class="text-[11px] text-rose-300 truncate">⚠️ ปัญหา: มืดมองไม่เห็น + รับเฉพาะเงินสด</p>
+                    </div>
+                </div>
+
+                <!-- Thumb-Friendly Deliver & Rapid Help Buttons -->
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button id="btn-deliver-stock" class="game-btn hidden min-h-[44px] px-2.5 py-2 rounded-2xl bg-gradient-to-b from-emerald-400 to-teal-600 text-slate-950 font-extrabold text-[11px] sm:text-xs cursor-pointer flex items-center gap-1 shadow-lg">
+                        <span>🧺</span>
+                        <span id="btn-deliver-label">ส่งของ!</span>
+                    </button>
+                    <button id="btn-help-stall" class="game-btn min-h-[44px] px-3 py-2 rounded-2xl bg-gradient-to-b from-amber-400 to-orange-500 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer flex items-center gap-1 shadow-lg">
+                        <span class="text-base">⚡</span>
+                        <span>ช่วยขาย!</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Collapsible Upgrades & Tip Section -->
+            <div id="drawer-expandable" class="mt-2.5 pt-2.5 border-t border-slate-800">
+                <!-- 2x2 Upgrade Grid for Thumb Reach -->
+                <div id="panel-upgrades-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2"></div>
+
+                <!-- Compact Tip Banner -->
+                <div class="mt-2 bg-slate-900/75 rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px] text-slate-300">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="text-amber-400 shrink-0">💡</span>
+                        <span id="game-tip-text" class="truncate">แตะฟอง <b class="text-emerald-400">"🥬 เก็บผักสดจากสวน"</b> หรือ <b class="text-emerald-400">"+แนะนำ"</b> บนหัวลูกค้า!</span>
+                    </div>
+                    <span class="hidden sm:inline text-[10px] text-slate-400 shrink-0 ml-2">1 นิ้วหมุน • 2 นิ้วซูม</span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Start / Intro Modal -->
+    <div id="modal-start" class="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="glass-panel rounded-3xl p-5 sm:p-7 max-w-md w-full text-center border border-amber-400/30 max-h-[90dvh] overflow-y-auto">
+            <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center text-3xl shadow-xl mb-3">
+                🏪
+            </div>
+            <h1 class="text-xl sm:text-2xl font-extrabold text-white mb-1.5">ภารกิจกู้ชีพตลาดชุมชน 3D</h1>
+            <p class="text-xs sm:text-sm text-slate-300 leading-relaxed mb-4">
+                สวมบทบาท <span class="text-amber-400 font-bold">"นักพัฒนาร้านค้าชุมชน"</span> ช่วยเหลือพ่อค้าแม่ค้าทั้ง 4 ร้านที่กำลังยอดขายตกให้กลับมาคึกคักภายใน <span class="text-white font-bold">5 วัน</span>!
+            </p>
+            <div class="bg-slate-900/80 rounded-2xl p-3.5 text-left space-y-2 text-xs text-slate-200 mb-5 border border-slate-800">
+                <div class="flex items-start gap-2">
+                    <span>🥬</span>
+                    <span><b>เก็บผักสด & ปรุงอาหาร:</b> แตะฟองเหนือสวนผักเพื่อเก็บผักสด แล้วแวะครัวกลางปรุงอาหารมาส่งร้านค้า รับโบนัสทันที!</span>
+                </div>
+                <div class="flex items-start gap-2">
+                    <span>🗣️</span>
+                    <span><b>เชียร์ขายลูกค้า:</b> แตะฟองความต้องการบนหัวลูกค้าที่เดินผ่านถนนเพื่อพามาอุดหนุนร้านค้า</span>
+                </div>
+                <div class="flex items-start gap-2">
+                    <span>⚡</span>
+                    <span><b>ช่วยขาย & อัปเกรด:</b> กดรัวปุ่ม <b>"ช่วยขาย!"</b> และติดตั้งป้าย QR, ไฟสว่าง, เซ็ตคอมโบ และเดลิเวอรี่!</span>
+                </div>
+            </div>
+            <button id="btn-start-game" class="game-btn w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-extrabold text-base shadow-xl cursor-pointer">
+                🚀 เริ่มภารกิจช่วยพ่อค้าแม่ค้า!
+            </button>
+        </div>
+    </div>
+
+    <!-- End of 5 Days Result Modal -->
+    <div id="modal-end" class="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-md hidden items-center justify-center p-4">
+        <div class="glass-panel rounded-3xl p-6 max-w-md w-full text-center border border-emerald-400/40">
+            <div id="end-badge-icon" class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-3xl shadow-xl mb-3">
+                🏆
+            </div>
+            <h2 id="end-title" class="text-xl sm:text-2xl font-extrabold text-white mb-1">กู้ชีพตลาดชุมชนสำเร็จ!</h2>
+            <p id="end-subtitle" class="text-xs sm:text-sm text-slate-300 mb-4">ตลาดชุมชนกลับมาคึกคักและเข้าถึงลูกค้ากลุ่มใหม่ได้สำเร็จ</p>
+            
+            <div class="grid grid-cols-2 gap-2.5 bg-slate-900/90 p-3.5 rounded-2xl border border-slate-800 mb-5 text-left">
+                <div>
+                    <div class="text-[11px] text-slate-400">ยอดขายรวมตลาด</div>
+                    <div id="end-sales" class="text-base font-extrabold text-emerald-400">฿0</div>
+                </div>
+                <div>
+                    <div class="text-[11px] text-slate-400">ลูกค้ากลุ่มใหม่</div>
+                    <div id="end-customers" class="text-base font-extrabold text-sky-400">0 คน</div>
+                </div>
+                <div>
+                    <div class="text-[11px] text-slate-400">งบพัฒนาคงเหลือ</div>
+                    <div id="end-wallet" class="text-base font-extrabold text-amber-400">฿0</div>
+                </div>
+                <div>
+                    <div class="text-[11px] text-slate-400">ระดับความคึกคัก</div>
+                    <div id="end-popularity" class="text-base font-extrabold text-pink-400">0%</div>
+                </div>
+            </div>
+
+            <button id="btn-restart-game" class="game-btn w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 font-extrabold text-base shadow-xl cursor-pointer">
+                🔄 เล่นใหม่อีกครั้ง
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. WEB AUDIO API SOUND EFFECTS (NO EXTERNAL ASSETS)
+        // ==========================================
+        class SoundFX {
+            constructor() {
+                this.enabled = true;
+                this.ctx = null;
+            }
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+            playTone(freq, type = 'sine', duration = 0.15, vol = 0.12, delay = 0) {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime + delay;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, now);
+                gain.gain.setValueAtTime(vol, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + duration);
+            }
+            playCoin() {
+                this.playTone(987.77, 'sine', 0.12, 0.12, 0);
+                this.playTone(1318.51, 'sine', 0.22, 0.12, 0.08);
+            }
+            playUpgrade() {
+                this.playTone(523.25, 'triangle', 0.12, 0.15, 0);
+                this.playTone(659.25, 'triangle', 0.12, 0.15, 0.08);
+                this.playTone(783.99, 'triangle', 0.14, 0.15, 0.16);
+                this.playTone(1046.50, 'triangle', 0.28, 0.16, 0.24);
+            }
+            playBoost() {
+                this.playTone(440, 'sine', 0.1, 0.1, 0);
+                this.playTone(660, 'sine', 0.18, 0.12, 0.07);
+            }
+            playPitchSuccess() {
+                this.playTone(587.33, 'sine', 0.12, 0.12, 0);
+                this.playTone(880, 'sine', 0.2, 0.14, 0.09);
+            }
+        }
+        const sfx = new SoundFX();
+
+        // ==========================================
+        // 2. GAME STATE & STALL CONFIGURATION
+        // ==========================================
+        const MAX_DAYS = 5;
+        const DAY_DURATION_SEC = 42;
+        const GOAL_SALES = 15000;
+        const GOAL_NEW_CUSTOMERS = 35;
+
+        const UPGRADE_DEFS = [
+            { id: 'lights', name: 'ไฟสว่าง & ป้ายเมนู', cost: 400, icon: '💡', desc: 'ดึงดูดสายตาคนเดินผ่าน +35%' },
+            { id: 'qr', name: 'สแกน QR จ่าย', cost: 450, icon: '📱', desc: 'รับลูกค้าใหม่ไม่พกเงินสด!' },
+            { id: 'combo', name: 'จัดเซ็ตทันสมัย', cost: 650, icon: '🍱', desc: 'เพิ่มราคาขายต่อบิล +55%' },
+            { id: 'delivery', name: 'เปิดรับเดลิเวอรี่', cost: 850, icon: '🛵', desc: 'ไรเดอร์มารับออเดอร์อัตโนมัติ' }
+        ];
+
+        const STALLS_DATA = [
+            {
+                id: 0,
+                name: 'ร้านก๋วยเตี๋ยวป้าศรี',
+                icon: '🍜',
+                color: 0xef4444,
+                pos: new THREE.Vector3(-9.0, 0.22, -4.5),
+                basePrice: 55,
+                sales: 0,
+                problemText: 'มืดมองไม่เห็นเมนู + รับเฉพาะเงินสด',
+                solvedText: 'ร้านสว่างสแกนจ่ายไว ขายดีตลอดวัน!',
+                upgrades: { lights: false, qr: false, combo: false, delivery: false },
+                boostTimer: 0,
+                urgentEvent: null,
+                deliveryCooldown: 6,
+                targetTypes: ['office', 'condo', 'local']
+            },
+            {
+                id: 1,
+                name: 'แผงผักผลไม้ลุงหมาย',
+                icon: '🥬',
+                color: 0x22c55e,
+                pos: new THREE.Vector3(-3.0, 0.22, -4.5),
+                basePrice: 65,
+                sales: 0,
+                problemText: 'วางขายแบบเดิม + คนรุ่นใหม่ไม่พกเงินสด',
+                solvedText: 'ผักสดจัดชุดพร้อมสแกนจ่าย ลูกค้าติดใจ!',
+                upgrades: { lights: false, qr: false, combo: false, delivery: false },
+                boostTimer: 0,
+                urgentEvent: null,
+                deliveryCooldown: 7,
+                targetTypes: ['condo', 'local', 'office']
+            },
+            {
+                id: 2,
+                name: 'ชาผลไม้น้องแพรว',
+                icon: '🧋',
+                color: 0xf59e0b,
+                pos: new THREE.Vector3(3.0, 0.22, -4.5),
+                basePrice: 45,
+                sales: 0,
+                problemText: 'ไม่มีป้ายเด่น + ขาดช่องทางเดลิเวอรี่',
+                solvedText: 'แก้วสวยป้ายเด่น ไรเดอร์เข้าคิวรับเพียบ!',
+                upgrades: { lights: false, qr: false, combo: false, delivery: false },
+                boostTimer: 0,
+                urgentEvent: null,
+                deliveryCooldown: 5,
+                targetTypes: ['student', 'office', 'condo']
+            },
+            {
+                id: 3,
+                name: 'ของทอดสูตรเด็ดเฮียตี๋',
+                icon: '🍢',
+                color: 0x3b82f6,
+                pos: new THREE.Vector3(9.0, 0.22, -4.5),
+                basePrice: 50,
+                sales: 0,
+                problemText: 'ลูกค้าไม่รู้ว่าขายอะไร + ไม่มีชุดคอมโบ',
+                solvedText: 'เซ็ตของทอดสุดฮิต ยอดขายพุ่งกระฉูด!',
+                upgrades: { lights: false, qr: false, combo: false, delivery: false },
+                boostTimer: 0,
+                urgentEvent: null,
+                deliveryCooldown: 6.5,
+                targetTypes: ['student', 'local', 'office']
+            }
+        ];
+
+        const CUSTOMER_ARCHETYPES = [
+            { type: 'office', label: 'พนักงานออฟฟิศ', icon: '💼', color: 0x0284c7, isNewGroup: true, needsQR: true, budgetMult: 1.35, bubble: 'อยากกินมื้อเที่ยงไวๆ' },
+            { type: 'student', label: 'นักศึกษาสายคาเฟ่', icon: '🎒', color: 0xdb2777, isNewGroup: true, needsQR: true, budgetMult: 1.15, bubble: 'หาของหวาน/ของทานเล่น' },
+            { type: 'condo', label: 'ชาวคอนโดรุ่นใหม่', icon: '🏢', color: 0x7c3aed, isNewGroup: true, needsQR: true, budgetMult: 1.45, bubble: 'หาของสด & อาหารเย็น' },
+            { type: 'local', label: 'คนในชุมชนเดิม', icon: '🏡', color: 0x059669, isNewGroup: false, needsQR: false, budgetMult: 0.9, bubble: 'แวะเดินดูของในตลาด' }
+        ];
+
+        const gameState = {
+            started: false,
+            ended: false,
+            speed: 1,
+            day: 1,
+            dayTime: 0,
+            wallet: 2500,
+            totalMarketSales: 0,
+            newCustomersServed: 0,
+            popularity: 15,
+            harvestedVeggies: 0,
+            cookedDishes: 0,
+            helperTask: 'idle', // 'idle' | 'to_garden' | 'to_kitchen' | 'to_stall'
+            selectedStallIdx: 0,
+            helperTargetPos: new THREE.Vector3(-9.0, 0.22, -2.0),
+            cameraTargetPos: new THREE.Vector3(0, 17, 23),
+            cameraLookAt: new THREE.Vector3(0, 1.2, -3.5),
+            isCameraTransitioning: false
+        };
+
+        // ==========================================
+        // 3. THREE.JS SCENE, LIGHTING & ENVIRONMENT
+        // ==========================================
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xbae6fd);
+        scene.fog = new THREE.FogExp2(0xbae6fd, 0.011);
+
+        const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 220);
+        camera.position.copy(gameState.cameraTargetPos);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.07;
+        controls.rotateSpeed = 0.85;
+        controls.zoomSpeed = 0.95;
+        controls.panSpeed = 0.85;
+        controls.touches = {
+            ONE: THREE.TOUCH.ROTATE,
+            TWO: THREE.TOUCH.DOLLY_PAN
+        };
+        controls.maxPolarAngle = Math.PI / 2 - 0.06;
+        controls.minDistance = 8;
+        controls.maxDistance = 48;
+        controls.target.copy(gameState.cameraLookAt);
+        controls.addEventListener('start', () => {
+            gameState.isCameraTransitioning = false;
+        });
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.78);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
+        sunLight.position.set(18, 28, 16);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 1024;
+        sunLight.shadow.mapSize.height = 1024;
+        sunLight.shadow.camera.near = 2;
+        sunLight.shadow.camera.far = 75;
+        const d = 24;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        scene.add(sunLight);
+
+        // ==========================================
+        // 4. REALISTIC VILLAGE HOUSES, KITCHEN, GARDEN & ENVIRONMENT
+        // ==========================================
+        const animatedProps = [];
+        let gardenActionBubbleEl = null;
+        let kitchenActionBubbleEl = null;
+        const GARDEN_SPOT = new THREE.Vector3(4.6, 0.22, -13.6);
+        const KITCHEN_SPOT = new THREE.Vector3(-4.2, 0.22, -13.6);
+        const gardenCropMeshes = [];
+
+        function buildEnvironment() {
+            // Lush Grass Ground
+            const ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(140, 140),
+                new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.92 })
+            );
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Subtle Grass Patches for Natural Texture
+            const grassPatchMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.95 });
+            [[-17, -14], [17, -15], [-19, -4], [19, -5], [-16, 17], [16, 17]].forEach(([gx, gz]) => {
+                const patch = new THREE.Mesh(new THREE.CircleGeometry(3.5, 16), grassPatchMat);
+                patch.rotation.x = -Math.PI / 2;
+                patch.position.set(gx, 0.01, gz);
+                scene.add(patch);
+            });
+
+            // Community Market Plaza Pavement (Extended toward Kitchen & Garden)
+            const plaza = new THREE.Mesh(
+                new THREE.BoxGeometry(26, 0.22, 18.5),
+                new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8 })
+            );
+            plaza.position.set(0, 0.11, -7.2);
+            plaza.receiveShadow = true;
+            scene.add(plaza);
+
+            // Cobblestone Stepping Path connecting Houses, Kitchen & Garden
+            const stoneMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
+            for (let sx = -14; sx <= 14; sx += 1.8) {
+                const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 0.08, 8), stoneMat);
+                stone.position.set(sx, 0.05, -17.2 + Math.sin(sx) * 0.35);
+                stone.receiveShadow = true;
+                scene.add(stone);
+            }
+
+            // Market Entrance Archway
+            const archMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5 });
+            [-4.2, 4.2].forEach(ax => {
+                const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 3.8, 12), archMat);
+                pillar.position.set(ax, 1.9, 1.8);
+                pillar.castShadow = true;
+                scene.add(pillar);
+            });
+            const archBeam = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.75, 0.5), archMat);
+            archBeam.position.set(0, 3.9, 1.8);
+            archBeam.castShadow = true;
+            scene.add(archBeam);
+
+            // Main Road
+            const road = new THREE.Mesh(
+                new THREE.BoxGeometry(90, 0.12, 6.2),
+                new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88 })
+            );
+            road.position.set(0, 0.06, 6.2);
+            road.receiveShadow = true;
+            scene.add(road);
+
+            // Dashed Road Markings
+            const stripeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+            for (let x = -38; x <= 38; x += 4.5) {
+                const stripe = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.22), stripeMat);
+                stripe.rotation.x = -Math.PI / 2;
+                stripe.position.set(x, 0.13, 6.2);
+                scene.add(stripe);
+            }
+
+            // Sidewalks (Market Side & New Customer Side)
+            const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 });
+            const swMarket = new THREE.Mesh(new THREE.BoxGeometry(90, 0.18, 2.4), sidewalkMat);
+            swMarket.position.set(0, 0.09, 2.2);
+            swMarket.receiveShadow = true;
+            scene.add(swMarket);
+
+            const swOpposite = new THREE.Mesh(new THREE.BoxGeometry(90, 0.18, 3.2), sidewalkMat);
+            swOpposite.position.set(0, 0.09, 10.6);
+            swOpposite.receiveShadow = true;
+            scene.add(swOpposite);
+
+            // Street Lamps along the Sidewalk
+            const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.3 });
+            const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+            [-14, -4.5, 4.5, 14].forEach(lx => {
+                const lampGroup = new THREE.Group();
+                lampGroup.position.set(lx, 0.18, 1.3);
+                const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 3.8, 10), poleMat);
+                pole.position.y = 1.9;
+                pole.castShadow = true;
+                lampGroup.add(pole);
+
+                const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 12), bulbMat);
+                lantern.position.y = 3.95;
+                lampGroup.add(lantern);
+                scene.add(lampGroup);
+            });
+
+            // Modern Office & Condo District (Opposite Side of Road = New Customer Source)
+            const buildingSpecs = [
+                { x: -13, z: 15.5, w: 6.5, h: 11, d: 5.5, color: 0x64748b },
+                { x: -4.5, z: 16.0, w: 7.5, h: 14, d: 6.0, color: 0x475569 },
+                { x: 4.5, z: 15.8, w: 7.0, h: 12.5, d: 5.5, color: 0x0284c7 },
+                { x: 13.5, z: 15.5, w: 6.5, h: 10.5, d: 5.5, color: 0x64748b }
+            ];
+            buildingSpecs.forEach(b => {
+                const mesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(b.w, b.h, b.d),
+                    new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.4 })
+                );
+                mesh.position.set(b.x, b.h / 2, b.z);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                scene.add(mesh);
+
+                const winMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+                for (let wy = 2.2; wy < b.h - 1.5; wy += 2.2) {
+                    for (let wx = -b.w / 2 + 1.2; wx <= b.w / 2 - 1.2; wx += 1.8) {
+                        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), winMat);
+                        win.position.set(b.x + wx, wy, b.z - b.d / 2 - 0.02);
+                        win.rotation.y = Math.PI;
+                        scene.add(win);
+                    }
+                }
+            });
+
+            // ==========================================
+            // A. COMMUNITY HOUSES (บ้านพักอาศัยในชุมชน)
+            // ==========================================
+            function buildCommunityHouse(x, z, rotY, wallColor, roofColor) {
+                const house = new THREE.Group();
+                house.position.set(x, 0, z);
+                house.rotation.y = rotY;
+
+                // Foundation & Wooden Porch
+                const base = new THREE.Mesh(
+                    new THREE.BoxGeometry(5.2, 0.3, 4.6),
+                    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 })
+                );
+                base.position.y = 0.15;
+                base.receiveShadow = true;
+                house.add(base);
+
+                // Main House Body
+                const body = new THREE.Mesh(
+                    new THREE.BoxGeometry(4.6, 2.8, 3.6),
+                    new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.65 })
+                );
+                body.position.set(0, 1.7, -0.3);
+                body.castShadow = true;
+                body.receiveShadow = true;
+                house.add(body);
+
+                // Pitched Gable Roof (4-sided cone rotated)
+                const roof = new THREE.Mesh(
+                    new THREE.ConeGeometry(3.65, 1.9, 4),
+                    new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.55 })
+                );
+                roof.position.set(0, 4.0, -0.3);
+                roof.rotation.y = Math.PI / 4;
+                roof.castShadow = true;
+                house.add(roof);
+
+                // Brick Chimney
+                const chimney = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.55, 1.2, 0.55),
+                    new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.85 })
+                );
+                chimney.position.set(1.3, 4.2, -0.6);
+                chimney.castShadow = true;
+                house.add(chimney);
+
+                // Wooden Front Door & Handle
+                const door = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.95, 1.85, 0.12),
+                    new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.6 })
+                );
+                door.position.set(-0.7, 1.22, 1.52);
+                house.add(door);
+
+                const knob = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.06, 8, 8),
+                    new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.8 })
+                );
+                knob.position.set(-0.35, 1.18, 1.6);
+                house.add(knob);
+
+                // Warm Glowing Windows with Frames
+                const winFrameMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+                const winGlassMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+                [0.95, -1.75].forEach((wx, idx) => {
+                    if (idx === 1) return;
+                    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.05, 0.12), winFrameMat);
+                    frame.position.set(wx, 1.85, 1.52);
+                    house.add(frame);
+
+                    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.85), winGlassMat);
+                    glass.position.set(wx, 1.85, 1.59);
+                    house.add(glass);
+                });
+
+                // Side Window
+                const sideGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.85), winGlassMat);
+                sideGlass.position.set(2.32, 1.85, -0.3);
+                sideGlass.rotation.y = Math.PI / 2;
+                house.add(sideGlass);
+
+                // White Picket Fence in front
+                const fenceMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+                for (let fx = -2.3; fx <= 2.3; fx += 0.45) {
+                    if (fx > -1.2 && fx < -0.1) continue;
+                    const picket = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 0.08), fenceMat);
+                    picket.position.set(fx, 0.52, 2.15);
+                    picket.castShadow = true;
+                    house.add(picket);
+                }
+
+                scene.add(house);
+            }
+
+            buildCommunityHouse(-16.5, -10.5, Math.PI * 0.22, 0xfef3c7, 0xb91c1c);
+            buildCommunityHouse(-14.5, -18.5, Math.PI * 0.12, 0xe0f2fe, 0x1d4ed8);
+            buildCommunityHouse(16.5, -10.5, -Math.PI * 0.22, 0xfce7f3, 0x9d174d);
+            buildCommunityHouse(14.5, -18.5, -Math.PI * 0.12, 0xdcfce7, 0x15803d);
+
+            // ==========================================
+            // B. OUTDOOR COMMUNITY KITCHEN (โซนครัวเตรียมอาหารชุมชน)
+            // ==========================================
+            const kitchenGroup = new THREE.Group();
+            kitchenGroup.position.set(-4.2, 0.22, -13.6);
+
+            // Kitchen Wooden Pavilion & Roof
+            const kPostMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 });
+            [[-3.6, -2.0], [3.6, -2.0], [-3.6, 2.0], [3.6, 2.0]].forEach(([px, pz]) => {
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.1, 10), kPostMat);
+                post.position.set(px, 1.55, pz);
+                post.castShadow = true;
+                kitchenGroup.add(post);
+            });
+            const kRoof = new THREE.Mesh(
+                new THREE.BoxGeometry(8.2, 0.25, 4.8),
+                new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.6 })
+            );
+            kRoof.position.set(0, 3.15, 0);
+            kRoof.castShadow = true;
+            kitchenGroup.add(kRoof);
+
+            // Kitchen Signboard
+            const kSignCanvas = document.createElement('canvas');
+            kSignCanvas.width = 512;
+            kSignCanvas.height = 96;
+            const kCtx = kSignCanvas.getContext('2d');
+            kCtx.fillStyle = '#7c2d12';
+            kCtx.fillRect(0, 0, 512, 96);
+            kCtx.strokeStyle = '#fbbf24';
+            kCtx.lineWidth = 6;
+            kCtx.strokeRect(4, 4, 504, 88);
+            kCtx.fillStyle = '#fef3c7';
+            kCtx.font = 'bold 38px Prompt, sans-serif';
+            kCtx.textAlign = 'center';
+            kCtx.textBaseline = 'middle';
+            kCtx.fillText('🍳 ครัวกลางเตรียมวัตถุดิบชุมชน', 256, 48);
+            const kSignMesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(5.6, 0.95),
+                new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(kSignCanvas) })
+            );
+            kSignMesh.position.set(0, 3.15, 2.42);
+            kitchenGroup.add(kSignMesh);
+
+            // Stainless Prep Counter + Cutting Board + Fresh Ingredients
+            const prepTable = new THREE.Mesh(
+                new THREE.BoxGeometry(3.4, 0.95, 1.2),
+                new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.4, roughness: 0.3 })
+            );
+            prepTable.position.set(-1.6, 0.48, -0.4);
+            prepTable.castShadow = true;
+            kitchenGroup.add(prepTable);
+
+            const cuttingBoard = new THREE.Mesh(
+                new THREE.BoxGeometry(0.9, 0.08, 0.6),
+                new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 })
+            );
+            cuttingBoard.position.set(-1.6, 0.99, -0.35);
+            kitchenGroup.add(cuttingBoard);
+
+            // Veggies on Prep Table
+            [0x22c55e, 0xef4444, 0xfacc15].forEach((vc, idx) => {
+                const veg = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.16, 10, 10),
+                    new THREE.MeshStandardMaterial({ color: vc })
+                );
+                veg.position.set(-1.8 + idx * 0.22, 1.12, -0.35);
+                kitchenGroup.add(veg);
+            });
+
+            // Brick Cooking Stove + Big Boiling Soup Pot + Frying Wok
+            const stove = new THREE.Mesh(
+                new THREE.BoxGeometry(2.6, 0.9, 1.2),
+                new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 })
+            );
+            stove.position.set(1.8, 0.45, -0.4);
+            stove.castShadow = true;
+            kitchenGroup.add(stove);
+
+            const soupPot = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.48, 0.44, 0.65, 16),
+                new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.75, roughness: 0.2 })
+            );
+            soupPot.position.set(1.3, 1.22, -0.4);
+            soupPot.castShadow = true;
+            kitchenGroup.add(soupPot);
+
+            const wok = new THREE.Mesh(
+                new THREE.SphereGeometry(0.45, 14, 10, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+                new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.35, side: THREE.DoubleSide })
+            );
+            wok.position.set(2.35, 1.15, -0.4);
+            kitchenGroup.add(wok);
+
+            // Animated Rising Steam Puffs above Soup Pot
+            for (let s = 0; s < 4; s++) {
+                const steam = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.16 + s * 0.03, 10, 10),
+                    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
+                );
+                steam.position.set(1.3 + (s % 2 === 0 ? 0.08 : -0.08), 1.7 + s * 0.35, -0.4);
+                kitchenGroup.add(steam);
+                animatedProps.push({ type: 'steam', mesh: steam, baseY: 1.65, phase: s * 1.5 });
+            }
+
+            // Community Chef NPC cooking at the Kitchen
+            const chefNpc = createPersonMesh(0xffffff, true, false);
+            chefNpc.position.set(0.4, 0, 0.55);
+            chefNpc.rotation.y = Math.PI;
+            kitchenGroup.add(chefNpc);
+            animatedProps.push({ type: 'npc_work', mesh: chefNpc, phase: 0.4 });
+
+            scene.add(kitchenGroup);
+
+            // ==========================================
+            // C. COMMUNITY VEGETABLE & FLOWER GARDEN (สวนผักและดอกไม้ชุมชน)
+            // ==========================================
+            const gardenGroup = new THREE.Group();
+            gardenGroup.position.set(4.6, 0.22, -13.6);
+
+            // Wooden Garden Trellis Arch
+            const trellisMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.75 });
+            [-2.2, 2.2].forEach(tx => {
+                const tPost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.6, 0.18), trellisMat);
+                tPost.position.set(tx, 1.3, 1.9);
+                tPost.castShadow = true;
+                gardenGroup.add(tPost);
+            });
+            const tTop = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.22, 0.28), trellisMat);
+            tTop.position.set(0, 2.6, 1.9);
+            gardenGroup.add(tTop);
+
+            // 3 Raised Vegetable & Herb Garden Beds
+            const bedFrameMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+            const soilMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.95 });
+
+            [-2.4, 0, 2.4].forEach((bx, bedIdx) => {
+                const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.34, 3.2), bedFrameMat);
+                bedFrame.position.set(bx, 0.17, -0.2);
+                bedFrame.castShadow = true;
+                bedFrame.receiveShadow = true;
+                gardenGroup.add(bedFrame);
+
+                const soil = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.36, 3.0), soilMat);
+                soil.position.set(bx, 0.18, -0.2);
+                gardenGroup.add(soil);
+
+                // Plant Crops inside each Raised Bed
+                for (let cz = -1.3; cz <= 1.0; cz += 0.58) {
+                    [-0.36, 0.36].forEach(cx => {
+                        if (bedIdx === 0) {
+                            // Fresh Green Cabbages
+                            const veg = new THREE.Mesh(
+                                new THREE.DodecahedronGeometry(0.22, 1),
+                                new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.6 })
+                            );
+                            veg.position.set(bx + cx, 0.48, cz);
+                            veg.castShadow = true;
+                            gardenGroup.add(veg);
+                            gardenCropMeshes.push({ mesh: veg, baseScale: 1, phase: Math.random() * 6 });
+                        } else if (bedIdx === 1) {
+                            // Leafy Herbs & Orange Carrots
+                            const leaves = new THREE.Mesh(
+                                new THREE.ConeGeometry(0.18, 0.42, 7),
+                                new THREE.MeshStandardMaterial({ color: 0x16a34a })
+                            );
+                            leaves.position.set(bx + cx, 0.55, cz);
+                            gardenGroup.add(leaves);
+                            gardenCropMeshes.push({ mesh: leaves, baseScale: 1, phase: Math.random() * 6 });
+                        } else {
+                            // Tall Tomato / Sunflower Stalks with Bright Blooms
+                            const stalk = new THREE.Mesh(
+                                new THREE.CylinderGeometry(0.03, 0.04, 0.85, 6),
+                                new THREE.MeshStandardMaterial({ color: 0x15803d })
+                            );
+                            stalk.position.set(bx + cx, 0.75, cz);
+                            gardenGroup.add(stalk);
+
+                            const bloom = new THREE.Mesh(
+                                new THREE.SphereGeometry(0.14, 10, 10),
+                                new THREE.MeshStandardMaterial({ color: cz > 0 ? 0xef4444 : 0xfacc15 })
+                            );
+                            bloom.position.set(bx + cx, 1.15, cz);
+                            gardenGroup.add(bloom);
+                            gardenCropMeshes.push({ mesh: bloom, baseScale: 1, phase: Math.random() * 6 });
+                        }
+                    });
+                }
+            });
+
+            // Gardener NPC tending the Vegetable Garden
+            const gardenerNpc = createPersonMesh(0x10b981, true, false);
+            gardenerNpc.position.set(-1.15, 0, 0.4);
+            gardenerNpc.rotation.y = Math.PI * 0.4;
+            gardenGroup.add(gardenerNpc);
+            animatedProps.push({ type: 'npc_work', mesh: gardenerNpc, phase: 2.1 });
+
+            scene.add(gardenGroup);
+
+            // ==========================================
+            // D. LUSH TREES & FLOWER BUSHES AROUND COMMUNITY
+            // ==========================================
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f });
+            const leafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.8 });
+            const flowerColors = [0xf43f5e, 0xfbbf24, 0xa855f7, 0x38bdf8];
+
+            [
+                [-14.5, -2.5], [14.5, -2.5], [-18.5, -14.5], [18.5, -14.5],
+                [-9.5, -18.5], [9.5, -18.5], [-19.5, 13.5], [19.5, 13.5]
+            ].forEach(([tx, tz], idx) => {
+                const tree = new THREE.Group();
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 2.2, 8), trunkMat);
+                trunk.position.y = 1.1;
+                trunk.castShadow = true;
+                tree.add(trunk);
+
+                const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 1), leafMat);
+                crown.position.y = 2.9;
+                crown.castShadow = true;
+                tree.add(crown);
+
+                // Decorative Flower Bush next to Tree
+                const bush = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.55, 10, 8),
+                    new THREE.MeshStandardMaterial({ color: 0x22c55e })
+                );
+                bush.position.set(1.1, 0.4, 0.6);
+                tree.add(bush);
+
+                const flower = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.18, 8, 8),
+                    new THREE.MeshBasicMaterial({ color: flowerColors[idx % flowerColors.length] })
+                );
+                flower.position.set(1.1, 0.88, 0.6);
+                tree.add(flower);
+
+                tree.position.set(tx, 0, tz);
+                scene.add(tree);
+            });
+        }
+
+        // ==========================================
+        // 5. REALISTIC ARTICULATED 3D HUMAN CHARACTERS
+        // ==========================================
+        function createCapsuleMesh(radius, length, mat) {
+            const capGroup = new THREE.Group();
+            const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 10), mat);
+            cyl.castShadow = true;
+            capGroup.add(cyl);
+
+            const topSphere = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), mat);
+            topSphere.position.y = length * 0.5;
+            topSphere.castShadow = true;
+            capGroup.add(topSphere);
+
+            const botSphere = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), mat);
+            botSphere.position.y = -length * 0.5;
+            botSphere.castShadow = true;
+            capGroup.add(botSphere);
+
+            return capGroup;
+        }
+
+        function createPersonMesh(shirtColor, hasApron = false, isPlayerHelper = false) {
+            const group = new THREE.Group();
+            const skinTone = isPlayerHelper ? 0xfdba74 : [0xfdba74, 0xfed7aa, 0xe09f67, 0xf1b280, 0xd99b66][Math.floor(Math.random() * 5)];
+            const skinMat = new THREE.MeshStandardMaterial({ color: skinTone, roughness: 0.48 });
+            const hairColors = [0x1c1917, 0x3b2314, 0x0f172a, 0x44403c, 0x292524];
+            const hairMat = new THREE.MeshStandardMaterial({
+                color: hairColors[Math.floor(Math.random() * hairColors.length)],
+                roughness: 0.72
+            });
+            const pantsColors = [0x1e293b, 0x334155, 0x1e3a8a, 0x3f3f46, 0x44403c];
+            const pantsMat = new THREE.MeshStandardMaterial({
+                color: pantsColors[Math.floor(Math.random() * pantsColors.length)],
+                roughness: 0.78
+            });
+            const shoeMat = new THREE.MeshStandardMaterial({ color: isPlayerHelper ? 0xf59e0b : 0xf8fafc, roughness: 0.45 });
+            const soleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
+
+            // Articulated Hip -> Thigh -> Knee -> Calf -> Sneaker
+            function buildRealisticLeg(sideX) {
+                const hipJoint = new THREE.Group();
+                hipJoint.position.set(sideX, 0.58, 0);
+
+                const thigh = createCapsuleMesh(0.072, 0.18, pantsMat);
+                thigh.position.y = -0.12;
+                hipJoint.add(thigh);
+
+                const kneeJoint = new THREE.Group();
+                kneeJoint.position.set(0, -0.24, 0);
+
+                const calf = createCapsuleMesh(0.06, 0.18, pantsMat);
+                calf.position.y = -0.11;
+                kneeJoint.add(calf);
+
+                const shoeUpper = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.075, 0.24), shoeMat);
+                shoeUpper.position.set(0, -0.23, 0.045);
+                shoeUpper.castShadow = true;
+                kneeJoint.add(shoeUpper);
+
+                const shoeSole = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.03, 0.25), soleMat);
+                shoeSole.position.set(0, -0.275, 0.045);
+                kneeJoint.add(shoeSole);
+
+                hipJoint.add(kneeJoint);
+                hipJoint.userData.knee = kneeJoint;
+                return hipJoint;
+            }
+
+            const leftLeg = buildRealisticLeg(-0.105);
+            const rightLeg = buildRealisticLeg(0.105);
+            group.add(leftLeg);
+            group.add(rightLeg);
+
+            // Belt
+            const belt = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.185, 0.19, 0.08, 14),
+                new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+            );
+            belt.position.y = 0.62;
+            group.add(belt);
+
+            // Sculpted Torso
+            const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.52 });
+            const torso = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.215, 0.18, 0.48, 14),
+                shirtMat
+            );
+            torso.position.y = 0.90;
+            torso.scale.set(1.06, 1, 0.78);
+            torso.castShadow = true;
+            group.add(torso);
+
+            // Collar
+            const collar = new THREE.Mesh(
+                new THREE.TorusGeometry(0.095, 0.022, 8, 16),
+                new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })
+            );
+            collar.rotation.x = Math.PI / 2;
+            collar.position.y = 1.15;
+            group.add(collar);
+
+            // Neck
+            const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.08, 0.13, 12), skinMat);
+            neck.position.y = 1.22;
+            group.add(neck);
+
+            // Articulated Shoulder -> Upper Arm -> Elbow -> Forearm -> Hand
+            function buildRealisticArm(sideX) {
+                const shoulderJoint = new THREE.Group();
+                shoulderJoint.position.set(sideX, 1.11, 0);
+
+                const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 10), shirtMat);
+                shoulderJoint.add(shoulderCap);
+
+                const upperArm = createCapsuleMesh(0.056, 0.14, shirtMat);
+                upperArm.position.y = -0.09;
+                shoulderJoint.add(upperArm);
+
+                const elbowJoint = new THREE.Group();
+                elbowJoint.position.set(0, -0.19, 0);
+
+                const forearm = createCapsuleMesh(0.046, 0.17, skinMat);
+                forearm.position.y = -0.09;
+                elbowJoint.add(forearm);
+
+                const hand = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), skinMat);
+                hand.scale.set(0.85, 1.15, 0.7);
+                hand.position.y = -0.21;
+                elbowJoint.add(hand);
+
+                shoulderJoint.add(elbowJoint);
+                shoulderJoint.userData.elbow = elbowJoint;
+                return shoulderJoint;
+            }
+
+            const leftArm = buildRealisticArm(-0.255);
+            const rightArm = buildRealisticArm(0.255);
+            group.add(leftArm);
+            group.add(rightArm);
+
+            // Detailed Head (Ears, Nose, Eyebrows, Eyes with Pupils, Cheeks, Smile, Layered Hair)
+            const headGroup = new THREE.Group();
+            headGroup.position.y = 1.46;
+
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.20, 20, 20), skinMat);
+            head.scale.set(0.95, 1.06, 0.98);
+            head.castShadow = true;
+            headGroup.add(head);
+
+            [-0.188, 0.188].forEach(earX => {
+                const ear = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), skinMat);
+                ear.scale.set(0.55, 1.1, 0.75);
+                ear.position.set(earX, -0.01, -0.01);
+                headGroup.add(ear);
+            });
+
+            const nose = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.055, 8), skinMat);
+            nose.rotation.x = Math.PI * 0.42;
+            nose.position.set(0, -0.015, 0.198);
+            headGroup.add(nose);
+
+            const hairCap = new THREE.Mesh(
+                new THREE.SphereGeometry(0.212, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
+                hairMat
+            );
+            hairCap.scale.set(0.97, 1.06, 1.0);
+            hairCap.rotation.x = -0.22;
+            headGroup.add(hairCap);
+
+            const frontBangs = new THREE.Mesh(
+                new THREE.SphereGeometry(0.16, 12, 10, 0, Math.PI, 0, Math.PI * 0.45),
+                hairMat
+            );
+            frontBangs.position.set(0, 0.09, 0.08);
+            frontBangs.rotation.x = 0.35;
+            headGroup.add(frontBangs);
+
+            const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const pupilMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+            const cheekMat = new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.45 });
+
+            [-0.072, 0.072].forEach(ex => {
+                const brow = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.014, 0.015), hairMat);
+                brow.position.set(ex, 0.068, 0.185);
+                brow.rotation.z = ex < 0 ? 0.08 : -0.08;
+                headGroup.add(brow);
+
+                const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 10), eyeWhiteMat);
+                sclera.position.set(ex, 0.024, 0.182);
+                headGroup.add(sclera);
+
+                const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 8), pupilMat);
+                pupil.position.set(ex, 0.024, 0.203);
+                headGroup.add(pupil);
+
+                const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), cheekMat);
+                cheek.scale.set(1.2, 0.7, 0.4);
+                cheek.position.set(ex * 1.35, -0.032, 0.178);
+                headGroup.add(cheek);
+            });
+
+            const smile = new THREE.Mesh(
+                new THREE.TorusGeometry(0.042, 0.01, 6, 12, Math.PI),
+                new THREE.MeshBasicMaterial({ color: 0x9f1239 })
+            );
+            smile.position.set(0, -0.055, 0.19);
+            smile.rotation.z = Math.PI;
+            headGroup.add(smile);
+
+            group.add(headGroup);
+
+            if (hasApron) {
+                const apron = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.36, 0.52, 0.06),
+                    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 })
+                );
+                apron.position.set(0, 0.82, 0.175);
+                group.add(apron);
+            }
+
+            if (isPlayerHelper) {
+                const cap = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.21, 0.22, 0.12, 16),
+                    new THREE.MeshStandardMaterial({ color: 0xf59e0b })
+                );
+                cap.position.y = 0.18;
+                headGroup.add(cap);
+
+                const visor = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.25, 0.028, 0.15),
+                    new THREE.MeshStandardMaterial({ color: 0xd97706 })
+                );
+                visor.position.set(0, 0.13, 0.19);
+                headGroup.add(visor);
+
+                // Harvest Basket carried on Helper's back
+                const basket = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.18, 0.13, 0.28, 12),
+                    new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 })
+                );
+                basket.position.set(0, 0.94, -0.22);
+                basket.rotation.x = -0.15;
+                group.add(basket);
+
+                const basketVeggies = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.16, 10, 10),
+                    new THREE.MeshStandardMaterial({ color: 0x22c55e })
+                );
+                basketVeggies.position.set(0, 1.09, -0.24);
+                basketVeggies.visible = false;
+                group.add(basketVeggies);
+                group.userData.basketVeggies = basketVeggies;
+
+                const ring = new THREE.Mesh(
+                    new THREE.RingGeometry(0.45, 0.62, 24),
+                    new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide })
+                );
+                ring.rotation.x = -Math.PI / 2;
+                ring.position.y = 0.05;
+                group.add(ring);
+            }
+
+            group.userData.limbs = { leftLeg, rightLeg, leftArm, rightArm, headGroup };
+            return group;
+        }
+
+        // ==========================================
+        // 6. MARKET STALLS, VISUAL UPGRADES & HELPER
+        // ==========================================
+        const stallVisuals = [];
+        const clickableStallMeshes = [];
+        let helperAvatar = null;
+
+        function createSignTexture(text, bgColor, textColor = '#ffffff') {
+            const c = document.createElement('canvas');
+            c.width = 512;
+            c.height = 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(0, 0, 512, 128);
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = 8;
+            ctx.strokeRect(4, 4, 504, 120);
+            ctx.fillStyle = textColor;
+            ctx.font = 'bold 40px Prompt, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 64);
+            return new THREE.CanvasTexture(c);
+        }
+
+        function buildStallsAndHelper() {
+            STALLS_DATA.forEach((stall, idx) => {
+                const group = new THREE.Group();
+                group.position.copy(stall.pos);
+
+                // Wooden Counter Table
+                const counter = new THREE.Mesh(
+                    new THREE.BoxGeometry(3.8, 1.15, 1.8),
+                    new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.7 })
+                );
+                counter.position.y = 0.575;
+                counter.castShadow = true;
+                counter.receiveShadow = true;
+                group.add(counter);
+
+                // Generous Invisible Touch Hitbox for Mobile Taps
+                const hitBox = new THREE.Mesh(
+                    new THREE.BoxGeometry(4.4, 3.8, 3.0),
+                    new THREE.MeshBasicMaterial({ visible: false })
+                );
+                hitBox.position.y = 1.7;
+                hitBox.userData = { stallIdx: idx };
+                group.add(hitBox);
+                clickableStallMeshes.push(hitBox);
+
+                // Canopy Poles & Roof
+                const poleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.5 });
+                [[-1.75, -0.78], [1.75, -0.78], [-1.75, 0.78], [1.75, 0.78]].forEach(([px, pz]) => {
+                    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.9, 8), poleMat);
+                    pole.position.set(px, 1.45, pz);
+                    group.add(pole);
+                });
+
+                const awning = new THREE.Mesh(
+                    new THREE.BoxGeometry(4.1, 0.25, 2.2),
+                    new THREE.MeshStandardMaterial({ color: stall.color, roughness: 0.5 })
+                );
+                awning.position.set(0, 2.95, 0.1);
+                awning.rotation.x = 0.14;
+                awning.castShadow = true;
+                group.add(awning);
+
+                // Vendor NPC behind the counter
+                const vendor = createPersonMesh(stall.color, true, false);
+                vendor.position.set(0, 0, -1.35);
+                group.add(vendor);
+
+                // Basic Goods on Counter
+                const goodsGroup = new THREE.Group();
+                for (let gx = -1.2; gx <= 1.2; gx += 0.6) {
+                    const item = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.22, 0.2, 0.24, 12),
+                        new THREE.MeshStandardMaterial({ color: 0xf8fafc })
+                    );
+                    item.position.set(gx, 1.27, 0.2);
+                    goodsGroup.add(item);
+                }
+                group.add(goodsGroup);
+
+                // UPGRADE 1: Bright Menu Sign & Warm Spotlights
+                const lightGroup = new THREE.Group();
+                const signMesh = new THREE.Mesh(
+                    new THREE.PlaneGeometry(3.4, 0.78),
+                    new THREE.MeshBasicMaterial({ map: createSignTexture(stall.name, '#1e293b', '#fef08a') })
+                );
+                signMesh.position.set(0, 3.45, 0.95);
+                lightGroup.add(signMesh);
+
+                const bulb1 = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+                bulb1.position.set(-1.3, 2.75, 0.9);
+                const bulb2 = bulb1.clone();
+                bulb2.position.set(1.3, 2.75, 0.9);
+                lightGroup.add(bulb1, bulb2);
+                lightGroup.visible = false;
+                group.add(lightGroup);
+
+                // UPGRADE 2: QR PromptPay Standee on Counter
+                const qrGroup = new THREE.Group();
+                const qrBase = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.45, 0.62, 0.08),
+                    new THREE.MeshStandardMaterial({ color: 0x0284c7 })
+                );
+                qrBase.position.set(1.45, 1.46, 0.55);
+                qrBase.rotation.y = -0.3;
+                const qrCode = new THREE.Mesh(
+                    new THREE.PlaneGeometry(0.36, 0.42),
+                    new THREE.MeshBasicMaterial({ color: 0xffffff })
+                );
+                qrCode.position.set(1.44, 1.48, 0.60);
+                qrCode.rotation.y = -0.3;
+                qrGroup.add(qrBase, qrCode);
+                qrGroup.visible = false;
+                group.add(qrGroup);
+
+                // UPGRADE 3: Modern Combo Display Tier
+                const comboGroup = new THREE.Group();
+                const tier = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.5, 0.35, 0.7),
+                    new THREE.MeshStandardMaterial({ color: 0xf59e0b })
+                );
+                tier.position.set(-0.8, 1.32, 0.25);
+                comboGroup.add(tier);
+                [-1.2, -0.8, -0.4].forEach(cx => {
+                    const box = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.28, 0.28, 0.28),
+                        new THREE.MeshStandardMaterial({ color: 0xec4899 })
+                    );
+                    box.position.set(cx, 1.62, 0.25);
+                    comboGroup.add(box);
+                });
+                comboGroup.visible = false;
+                group.add(comboGroup);
+
+                // Selection & Boost Ground Ring
+                const ring = new THREE.Mesh(
+                    new THREE.RingGeometry(2.3, 2.6, 36),
+                    new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide })
+                );
+                ring.rotation.x = -Math.PI / 2;
+                ring.position.y = 0.04;
+                ring.visible = (idx === 0);
+                group.add(ring);
+
+                scene.add(group);
+                stallVisuals.push({
+                    group,
+                    vendor,
+                    lightGroup,
+                    qrGroup,
+                    comboGroup,
+                    ring,
+                    nameLabelEl: null,
+                    actionBubbleEl: null
+                });
+            });
+
+            // Build Player Helper Avatar
+            helperAvatar = createPersonMesh(0xf59e0b, false, true);
+            helperAvatar.position.copy(gameState.helperTargetPos);
+            scene.add(helperAvatar);
+        }
+
+        // ==========================================
+        // 7. 3D WORLD OVERLAYS (STALLS, GARDEN, KITCHEN)
+        // ==========================================
+        const overlayContainer = document.getElementById('world-overlay');
+
+        function createStallOverlays() {
+            STALLS_DATA.forEach((stall, idx) => {
+                // Stall Nameplate
+                const labelEl = document.createElement('div');
+                labelEl.className = 'floating-label';
+                labelEl.innerHTML = `
+                    <div class="px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-600 text-[10px] font-bold text-white shadow-md flex items-center gap-1 cursor-pointer">
+                        <span>${stall.icon}</span>
+                        <span>${stall.name.replace('ร้าน', '')}</span>
+                    </div>
+                `;
+                labelEl.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectStall(idx, true);
+                });
+                overlayContainer.appendChild(labelEl);
+                stallVisuals[idx].nameLabelEl = labelEl;
+
+                // Urgent Event Bubble
+                const actionEl = document.createElement('div');
+                actionEl.className = 'floating-label hidden';
+                actionEl.innerHTML = `
+                    <button type="button" class="bubble-btn urgent">
+                        <span>🔥</span>
+                        <span class="urgent-text">ลูกค้ารุม! กดช่วย</span>
+                    </button>
+                `;
+                actionEl.querySelector('button').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    resolveUrgentEvent(idx);
+                });
+                overlayContainer.appendChild(actionEl);
+                stallVisuals[idx].actionBubbleEl = actionEl;
+            });
+
+            // Interactive Garden Harvest Bubble
+            gardenActionBubbleEl = document.createElement('div');
+            gardenActionBubbleEl.className = 'floating-label';
+            gardenActionBubbleEl.innerHTML = `
+                <button type="button" class="bubble-btn customer-need" style="border-color:#22c55e;">
+                    <span>🥬</span>
+                    <span>เก็บผักสดจากสวน</span>
+                </button>
+            `;
+            gardenActionBubbleEl.querySelector('button').addEventListener('click', (e) => {
+                e.stopPropagation();
+                sendHelperToGarden();
+            });
+            overlayContainer.appendChild(gardenActionBubbleEl);
+
+            // Interactive Community Kitchen Cook Bubble
+            kitchenActionBubbleEl = document.createElement('div');
+            kitchenActionBubbleEl.className = 'floating-label';
+            kitchenActionBubbleEl.innerHTML = `
+                <button type="button" class="bubble-btn" style="border-color:#f97316;background:#fff7ed;color:#9a3412;">
+                    <span>🍳</span>
+                    <span>ปรุงอาหารครัวกลาง</span>
+                </button>
+            `;
+            kitchenActionBubbleEl.querySelector('button').addEventListener('click', (e) => {
+                e.stopPropagation();
+                sendHelperToKitchen();
+            });
+            overlayContainer.appendChild(kitchenActionBubbleEl);
+        }
+
+        function sendHelperToGarden() {
+            gameState.helperTask = 'to_garden';
+            gameState.helperTargetPos.copy(GARDEN_SPOT);
+            gameState.cameraTargetPos.set(4.5, 13, -3.5);
+            gameState.cameraLookAt.set(4.6, 0.8, -15.5);
+            gameState.isCameraTransitioning = true;
+            sfx.playBoost();
+            spawnFloatingCoin(GARDEN_SPOT, 'กำลังไปเก็บผัก...');
+        }
+
+        function sendHelperToKitchen() {
+            if (gameState.harvestedVeggies <= 0) {
+                spawnFloatingCoin(KITCHEN_SPOT, '⚠️ ไปเก็บผักจากสวนก่อนนะ!');
+                sendHelperToGarden();
+                return;
+            }
+            gameState.helperTask = 'to_kitchen';
+            gameState.helperTargetPos.copy(KITCHEN_SPOT);
+            gameState.cameraTargetPos.set(-4.2, 13, -3.5);
+            gameState.cameraLookAt.set(-4.2, 0.8, -15.5);
+            gameState.isCameraTransitioning = true;
+            sfx.playBoost();
+            spawnFloatingCoin(KITCHEN_SPOT, 'กำลังไปปรุงอาหาร...');
+        }
+
+        function deliverHarvestToStall(stallIdx) {
+            const stall = STALLS_DATA[stallIdx];
+            if (gameState.harvestedVeggies <= 0 && gameState.cookedDishes <= 0) return;
+
+            let bonus = 0;
+            let labelParts = [];
+            if (gameState.harvestedVeggies > 0) {
+                bonus += gameState.harvestedVeggies * 45;
+                labelParts.push(`ผักสด x${gameState.harvestedVeggies}`);
+                gameState.harvestedVeggies = 0;
+            }
+            if (gameState.cookedDishes > 0) {
+                bonus += gameState.cookedDishes * 95;
+                labelParts.push(`เมนูปรุงสด x${gameState.cookedDishes}`);
+                gameState.cookedDishes = 0;
+            }
+
+            stall.sales += bonus;
+            stall.boostTimer = Math.min(14, stall.boostTimer + 8.0);
+            gameState.wallet += bonus;
+            gameState.totalMarketSales += bonus;
+            gameState.popularity = Math.min(100, gameState.popularity + 3);
+
+            sfx.playUpgrade();
+            spawnFloatingCoin(stall.pos, `ส่ง${labelParts.join('+')} +฿${bonus}!`);
+            if (gameState.selectedStallIdx === stall.id) {
+                document.getElementById('panel-stall-sales').textContent = `฿${stall.sales.toLocaleString()}`;
+            }
+            updateHUD();
+        }
+
+        // ==========================================
+        // 8. CUSTOMERS, DELIVERY RIDERS & GAMEPLAY
+        // ==========================================
+        const customers = [];
+        const riders = [];
+
+        function spawnFloatingCoin(worldPos, text, color = '#fbbf24') {
+            const vec = worldPos.clone().add(new THREE.Vector3(0, 2.4, 0));
+            vec.project(camera);
+            if (vec.z > 1) return;
+            const x = (vec.x * 0.5 + 0.5) * window.innerWidth;
+            const y = (-vec.y * 0.5 + 0.5) * window.innerHeight;
+
+            const el = document.createElement('div');
+            el.className = 'score-popup';
+            el.style.left = `${x}px`;
+            el.style.top = `${y}px`;
+            el.style.color = color;
+            el.textContent = text;
+            document.getElementById('popup-layer').appendChild(el);
+            setTimeout(() => el.remove(), 1200);
+        }
+
+        function spawnCustomer() {
+            const newGroupChance = Math.min(0.82, 0.35 + (gameState.popularity / 140));
+            const pickNew = Math.random() < newGroupChance;
+            const pool = CUSTOMER_ARCHETYPES.filter(a => a.isNewGroup === pickNew);
+            const archetype = pool[Math.floor(Math.random() * pool.length)];
+
+            const mesh = createPersonMesh(archetype.color, false, false);
+            const fromLeft = Math.random() < 0.5;
+            const zLane = archetype.isNewGroup ? (9.8 + Math.random() * 1.4) : (2.0 + Math.random() * 1.0);
+            const startX = fromLeft ? -24 : 24;
+            mesh.position.set(startX, 0.18, zLane);
+            scene.add(mesh);
+
+            const bubbleEl = document.createElement('div');
+            bubbleEl.className = 'floating-label';
+            bubbleEl.innerHTML = `
+                <button type="button" class="bubble-btn customer-need">
+                    <span>${archetype.icon}</span>
+                    <span>${archetype.bubble}</span>
+                    <span class="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px]">+แนะนำ</span>
+                </button>
+            `;
+            overlayContainer.appendChild(bubbleEl);
+
+            const cust = {
+                mesh,
+                archetype,
+                state: 'walking',
+                dirX: fromLeft ? 1 : -1,
+                speed: 2.3 + Math.random() * 1.1,
+                targetStall: null,
+                buyTimer: 0,
+                pitched: false,
+                bubbleEl
+            };
+
+            bubbleEl.querySelector('button').addEventListener('click', (e) => {
+                e.stopPropagation();
+                pitchCustomerToStall(cust);
+            });
+
+            customers.push(cust);
+        }
+
+        function pitchCustomerToStall(cust) {
+            if (cust.state !== 'walking') return;
+
+            let bestStall = STALLS_DATA[gameState.selectedStallIdx];
+            if (cust.archetype.needsQR && !bestStall.upgrades.qr) {
+                const qrStall = STALLS_DATA.find(s => s.upgrades.qr);
+                if (qrStall) bestStall = qrStall;
+            }
+
+            if (cust.archetype.needsQR && !bestStall.upgrades.qr) {
+                sfx.playBoost();
+                spawnFloatingCoin(cust.mesh.position, '❌ ไม่มีสแกน QR จ่าย!', '#f87171');
+                cust.bubbleEl.querySelector('button').innerHTML = `<span>😥</span><span>ไม่มี QR สแกนจ่าย!</span>`;
+                cust.bubbleEl.querySelector('button').className = 'bubble-btn urgent';
+                setTimeout(() => {
+                    if (cust.bubbleEl) cust.bubbleEl.style.display = 'none';
+                }, 1300);
+                return;
+            }
+
+            cust.state = 'going_to_stall';
+            cust.targetStall = bestStall;
+            cust.pitched = true;
+            cust.speed = 4.2;
+
+            gameState.wallet += 25;
+            updateHUD();
+            sfx.playPitchSuccess();
+            spawnFloatingCoin(cust.mesh.position, `🗣️ แนะนำสำเร็จ! +฿25`, '#34d399');
+            cust.bubbleEl.innerHTML = `
+                <div class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shadow">
+                    ไปอุดหนุน ${bestStall.icon}
+                </div>
+            `;
+        }
+
+        function processCustomerPurchase(cust, stall) {
+            let amount = stall.basePrice * cust.archetype.budgetMult;
+            if (stall.upgrades.lights) amount *= 1.2;
+            if (stall.upgrades.combo) amount *= 1.55;
+            if (stall.boostTimer > 0) amount *= 1.35;
+            if (cust.pitched) amount *= 1.25;
+
+            const earned = Math.round(amount / 5) * 5;
+            stall.sales += earned;
+            gameState.wallet += earned;
+            gameState.totalMarketSales += earned;
+            if (cust.archetype.isNewGroup) {
+                gameState.newCustomersServed += 1;
+            }
+            gameState.popularity = Math.min(100, gameState.popularity + (cust.archetype.isNewGroup ? 2 : 1));
+
+            sfx.playCoin();
+            spawnFloatingCoin(stall.pos, `+฿${earned}`);
+            if (gameState.selectedStallIdx === stall.id) {
+                document.getElementById('panel-stall-sales').textContent = `฿${stall.sales.toLocaleString()}`;
+            }
+            updateHUD();
+        }
+
+        function spawnDeliveryRider(stall) {
+            const riderGroup = new THREE.Group();
+            const bike = new THREE.Mesh(
+                new THREE.BoxGeometry(0.55, 0.55, 1.35),
+                new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.4 })
+            );
+            bike.position.y = 0.45;
+            bike.castShadow = true;
+            riderGroup.add(bike);
+
+            const box = new THREE.Mesh(
+                new THREE.BoxGeometry(0.58, 0.52, 0.58),
+                new THREE.MeshStandardMaterial({ color: 0x059669 })
+            );
+            box.position.set(0, 0.92, -0.38);
+            riderGroup.add(box);
+
+            const driver = createPersonMesh(0x10b981, false, false);
+            driver.scale.setScalar(0.85);
+            driver.position.set(0, 0.25, 0.12);
+            riderGroup.add(driver);
+
+            riderGroup.position.set(-25, 0.15, 5.2);
+            scene.add(riderGroup);
+
+            riders.push({
+                mesh: riderGroup,
+                stall,
+                state: 'arriving',
+                pickupTimer: 0
+            });
+        }
+
+        function triggerStallBoost(stallIdx) {
+            const stall = STALLS_DATA[stallIdx];
+            stall.boostTimer = 8.0;
+            const tipBonus = 15;
+            stall.sales += tipBonus;
+            gameState.wallet += tipBonus;
+            gameState.totalMarketSales += tipBonus;
+            sfx.playBoost();
+            spawnFloatingCoin(stall.pos, `⚡ ช่วยเชียร์ขาย! +฿${tipBonus}`, '#fbbf24');
+            if (gameState.selectedStallIdx === stall.id) {
+                document.getElementById('panel-stall-sales').textContent = `฿${stall.sales.toLocaleString()}`;
+            }
+            updateHUD();
+        }
+
+        function resolveUrgentEvent(stallIdx) {
+            const stall = STALLS_DATA[stallIdx];
+            if (!stall.urgentEvent) return;
+            stall.urgentEvent = null;
+            stallVisuals[stallIdx].actionBubbleEl.classList.add('hidden');
+
+            const bonus = 140;
+            stall.sales += bonus;
+            stall.boostTimer = 7.0;
+            gameState.wallet += bonus;
+            gameState.totalMarketSales += bonus;
+            gameState.popularity = Math.min(100, gameState.popularity + 3);
+
+            selectStall(stallIdx, false);
+            sfx.playUpgrade();
+            spawnFloatingCoin(stall.pos, `🎉 แก้สถานการณ์สำเร็จ! +฿${bonus}`, '#34d399');
+            updateHUD();
+        }
+
+        function purchaseUpgrade(stallIdx, upgradeId) {
+            const stall = STALLS_DATA[stallIdx];
+            const upg = UPGRADE_DEFS.find(u => u.id === upgradeId);
+            if (!upg || stall.upgrades[upgradeId] || gameState.wallet < upg.cost) return;
+
+            gameState.wallet -= upg.cost;
+            stall.upgrades[upgradeId] = true;
+            gameState.popularity = Math.min(100, gameState.popularity + 4);
+
+            const vis = stallVisuals[stallIdx];
+            if (upgradeId === 'lights') vis.lightGroup.visible = true;
+            if (upgradeId === 'qr') vis.qrGroup.visible = true;
+            if (upgradeId === 'combo') vis.comboGroup.visible = true;
+
+            sfx.playUpgrade();
+            spawnFloatingCoin(stall.pos, `✨ ปลดล็อก ${upg.name}!`, '#38bdf8');
+            selectStall(stallIdx, false);
+            updateHUD();
+        }
+
+        // ==========================================
+        // 9. CHARACTER LIMB & WORK ANIMATIONS
+        // ==========================================
+        function animateCharacterLimbs(personGroup, timeSec, speedFactor = 1, isIdleWave = false) {
+            const limbs = personGroup?.userData?.limbs;
+            if (!limbs) return;
+            if (isIdleWave) {
+                limbs.leftLeg.rotation.x = 0;
+                limbs.rightLeg.rotation.x = 0;
+                if (limbs.leftLeg.userData.knee) limbs.leftLeg.userData.knee.rotation.x = 0;
+                if (limbs.rightLeg.userData.knee) limbs.rightLeg.userData.knee.rotation.x = 0;
+
+                limbs.leftArm.rotation.x = Math.sin(timeSec * 3) * 0.14;
+                if (limbs.leftArm.userData.elbow) limbs.leftArm.userData.elbow.rotation.x = -0.25;
+
+                limbs.rightArm.rotation.z = -2.25 + Math.sin(timeSec * 8) * 0.35;
+                limbs.rightArm.rotation.x = 0;
+                if (limbs.rightArm.userData.elbow) limbs.rightArm.userData.elbow.rotation.x = -0.35 + Math.sin(timeSec * 8) * 0.2;
+
+                if (limbs.headGroup) {
+                    limbs.headGroup.rotation.y = Math.sin(timeSec * 2.2) * 0.18;
+                }
+            } else {
+                const phase = timeSec * 9.5 * speedFactor;
+                const swing = Math.sin(phase) * 0.56;
+                limbs.leftLeg.rotation.x = swing;
+                limbs.rightLeg.rotation.x = -swing;
+
+                if (limbs.leftLeg.userData.knee) {
+                    limbs.leftLeg.userData.knee.rotation.x = Math.max(0, -Math.cos(phase)) * 0.65;
+                }
+                if (limbs.rightLeg.userData.knee) {
+                    limbs.rightLeg.userData.knee.rotation.x = Math.max(0, Math.cos(phase)) * 0.65;
+                }
+
+                limbs.leftArm.rotation.x = -swing * 0.75;
+                limbs.rightArm.rotation.x = swing * 0.75;
+                limbs.rightArm.rotation.z = 0;
+                if (limbs.leftArm.userData.elbow) limbs.leftArm.userData.elbow.rotation.x = -0.28 - Math.max(0, swing) * 0.25;
+                if (limbs.rightArm.userData.elbow) limbs.rightArm.userData.elbow.rotation.x = -0.28 - Math.max(0, -swing) * 0.25;
+
+                if (limbs.headGroup) {
+                    limbs.headGroup.rotation.y = Math.sin(phase * 0.5) * 0.06;
+                }
+            }
+        }
+
+        // ==========================================
+        // 10. SIMULATION LOOP & UI UPDATES
+        // ==========================================
+        let spawnTimer = 1.0;
+        let eventTimer = 9.0;
+
+        function updateSimulation(dt) {
+            if (!gameState.started || gameState.ended || gameState.speed === 0) return;
+            const effDt = dt * gameState.speed;
+
+            // Day & Time Progression
+            gameState.dayTime += effDt;
+            const dayRatio = Math.min(1, gameState.dayTime / DAY_DURATION_SEC);
+            document.getElementById('hud-day-progress').style.width = `${dayRatio * 100}%`;
+
+            const timeEl = document.getElementById('hud-time-label');
+            if (dayRatio < 0.35) {
+                timeEl.textContent = '☀️ ช่วงเช้า';
+                scene.background.lerp(new THREE.Color(0xbae6fd), 0.05);
+                scene.fog.color.copy(scene.background);
+                sunLight.intensity = 1.05;
+            } else if (dayRatio < 0.72) {
+                timeEl.textContent = '🌤️ ช่วงบ่ายคึกคัก';
+                scene.background.lerp(new THREE.Color(0x7dd3fc), 0.05);
+                scene.fog.color.copy(scene.background);
+                sunLight.intensity = 1.15;
+            } else {
+                timeEl.textContent = '🌆 ตลาดเย็นยอดฮิต';
+                scene.background.lerp(new THREE.Color(0xfdba74), 0.05);
+                scene.fog.color.copy(scene.background);
+                sunLight.intensity = 0.85;
+            }
+
+            if (gameState.dayTime >= DAY_DURATION_SEC) {
+                if (gameState.day < MAX_DAYS) {
+                    gameState.day += 1;
+                    gameState.dayTime = 0;
+                    document.getElementById('hud-day').textContent = `${gameState.day}/${MAX_DAYS}`;
+                    sfx.playUpgrade();
+                    spawnFloatingCoin(helperAvatar.position, `🌅 เริ่มวันที่ ${gameState.day}!`, '#38bdf8');
+                } else {
+                    endGame();
+                    return;
+                }
+            }
+
+            // Move Player Helper Avatar smoothly toward target stall / garden / kitchen
+            const moveDir = gameState.helperTargetPos.clone().sub(helperAvatar.position);
+            moveDir.y = 0;
+            const helperDist = moveDir.length();
+            if (helperDist > 0.08) {
+                helperAvatar.rotation.y = Math.atan2(moveDir.x, moveDir.z);
+            }
+            helperAvatar.position.lerp(gameState.helperTargetPos, Math.min(1, effDt * 4.5));
+            const nowSec = performance.now() * 0.001;
+            const isHelperMoving = helperDist > 0.18;
+            helperAvatar.position.y = 0.12 + (isHelperMoving ? Math.abs(Math.sin(nowSec * 9.5)) * 0.06 : 0);
+            animateCharacterLimbs(helperAvatar, nowSec, 1.25, !isHelperMoving);
+
+            if (helperAvatar.userData.basketVeggies) {
+                helperAvatar.userData.basketVeggies.visible = (gameState.harvestedVeggies > 0 || gameState.cookedDishes > 0);
+            }
+
+            // Check Arrival at Garden, Kitchen or Stall
+            if (!isHelperMoving && gameState.helperTask === 'to_garden') {
+                gameState.helperTask = 'idle';
+                const gained = 3;
+                gameState.harvestedVeggies = Math.min(12, gameState.harvestedVeggies + gained);
+                sfx.playPitchSuccess();
+                spawnFloatingCoin(GARDEN_SPOT, `🥬 เก็บผักสด +${gained} ตะกร้า!`);
+                gardenCropMeshes.forEach(c => { c.baseScale = 0.35; });
+                updateHUD();
+            } else if (!isHelperMoving && gameState.helperTask === 'to_kitchen') {
+                gameState.helperTask = 'idle';
+                const used = gameState.harvestedVeggies;
+                gameState.harvestedVeggies = 0;
+                gameState.cookedDishes = Math.min(12, gameState.cookedDishes + used);
+                sfx.playUpgrade();
+                spawnFloatingCoin(KITCHEN_SPOT, `🍲 ปรุงเมนูสดใหม่ +${used} จาน!`);
+                updateHUD();
+            } else if (!isHelperMoving && gameState.helperTask === 'to_stall') {
+                gameState.helperTask = 'idle';
+                deliverHarvestToStall(gameState.selectedStallIdx);
+            }
+
+            // Regrow Garden Crops smoothly
+            gardenCropMeshes.forEach(c => {
+                if (c.baseScale < 1) {
+                    c.baseScale = Math.min(1, c.baseScale + effDt * 0.09);
+                    c.mesh.scale.setScalar(c.baseScale);
+                }
+            });
+
+            // Animate Kitchen Steam, Chef & Gardener Props
+            animatedProps.forEach(prop => {
+                if (prop.type === 'steam') {
+                    const t = (nowSec * 0.9 + prop.phase) % 1;
+                    prop.mesh.position.y = prop.baseY + t * 1.15;
+                    prop.mesh.scale.setScalar(0.7 + t * 0.8);
+                    prop.mesh.material.opacity = (1 - t) * 0.55;
+                } else if (prop.type === 'npc_work') {
+                    const limbs = prop.mesh.userData?.limbs;
+                    if (limbs) {
+                        limbs.rightArm.rotation.x = -0.6 + Math.sin(nowSec * 5 + prop.phase) * 0.35;
+                        limbs.leftArm.rotation.x = -0.4 + Math.cos(nowSec * 4 + prop.phase) * 0.25;
+                    }
+                }
+            });
+
+            // Spawn Pedestrians & New Customer Groups
+            spawnTimer -= effDt;
+            if (spawnTimer <= 0 && customers.length < 15) {
+                spawnCustomer();
+                spawnTimer = Math.max(1.2, 3.2 - (gameState.popularity / 55));
+            }
+
+            // Trigger Random Urgent Stall Events
+            eventTimer -= effDt;
+            if (eventTimer <= 0) {
+                eventTimer = 11 + Math.random() * 6;
+                const availableStalls = STALLS_DATA.filter(s => !s.urgentEvent);
+                if (availableStalls.length > 0) {
+                    const chosen = availableStalls[Math.floor(Math.random() * availableStalls.length)];
+                    const msgs = ['🔥 ลูกค้ารุม! กดช่วยจัดคิว', '📦 ของใกล้หมด! กดเติมของ', '📸 รีวิวเข้า! กดต้อนรับ'];
+                    chosen.urgentEvent = msgs[Math.floor(Math.random() * msgs.length)];
+                    const el = stallVisuals[chosen.id].actionBubbleEl;
+                    el.querySelector('.urgent-text').textContent = chosen.urgentEvent;
+                    el.classList.remove('hidden');
+                }
+            }
+
+            // Update Stalls (Boost Timers & Delivery Riders)
+            STALLS_DATA.forEach((stall, idx) => {
+                if (stall.boostTimer > 0) {
+                    stall.boostTimer = Math.max(0, stall.boostTimer - effDt);
+                }
+                const vis = stallVisuals[idx];
+                const isSelected = (gameState.selectedStallIdx === idx);
+                vis.ring.visible = isSelected || stall.boostTimer > 0;
+                vis.ring.material.color.setHex(stall.boostTimer > 0 ? 0x10b981 : 0xfbbf24);
+                vis.vendor.position.y = stall.boostTimer > 0 ? Math.abs(Math.sin(nowSec * 10)) * 0.14 : 0;
+                animateCharacterLimbs(vis.vendor, nowSec + idx, 1, stall.boostTimer > 0 || isSelected);
+
+                if (stall.upgrades.delivery) {
+                    stall.deliveryCooldown -= effDt;
+                    if (stall.deliveryCooldown <= 0) {
+                        stall.deliveryCooldown = 9 + Math.random() * 4;
+                        spawnDeliveryRider(stall);
+                    }
+                }
+            });
+
+            // Update Customers
+            for (let i = customers.length - 1; i >= 0; i--) {
+                const c = customers[i];
+                if (c.state === 'walking') {
+                    c.mesh.position.x += c.dirX * c.speed * effDt;
+                    c.mesh.rotation.y = c.dirX > 0 ? Math.PI / 2 : -Math.PI / 2;
+                    c.mesh.position.y = 0.18 + Math.abs(Math.sin(nowSec * 9 + i)) * 0.05;
+                    animateCharacterLimbs(c.mesh, nowSec + i, c.speed * 0.42, false);
+
+                    if (Math.abs(c.mesh.position.x) < 12 && Math.random() < 0.008 * effDt * 60) {
+                        const attractiveStalls = STALLS_DATA.filter(s => {
+                            if (c.archetype.needsQR && !s.upgrades.qr) return false;
+                            let attr = 0.18 + (s.upgrades.lights ? 0.35 : 0) + (s.upgrades.combo ? 0.2 : 0) + (s.boostTimer > 0 ? 0.3 : 0);
+                            return Math.random() < attr;
+                        });
+                        if (attractiveStalls.length > 0) {
+                            c.targetStall = attractiveStalls[Math.floor(Math.random() * attractiveStalls.length)];
+                            c.state = 'going_to_stall';
+                            c.speed = 3.6;
+                        }
+                    }
+
+                    if (Math.abs(c.mesh.position.x) > 26) {
+                        scene.remove(c.mesh);
+                        c.bubbleEl.remove();
+                        customers.splice(i, 1);
+                    }
+                } else if (c.state === 'going_to_stall') {
+                    const targetPos = c.targetStall.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.8, 0, 1.55));
+                    const dir = targetPos.sub(c.mesh.position);
+                    dir.y = 0;
+                    const dist = dir.length();
+                    if (dist > 0.25) {
+                        dir.normalize();
+                        c.mesh.position.addScaledVector(dir, c.speed * effDt);
+                        c.mesh.rotation.y = Math.atan2(dir.x, dir.z);
+                        c.mesh.position.y = 0.18 + Math.abs(Math.sin(nowSec * 10 + i)) * 0.06;
+                        animateCharacterLimbs(c.mesh, nowSec + i, c.speed * 0.45, false);
+                    } else {
+                        c.state = 'buying';
+                        c.buyTimer = c.targetStall.boostTimer > 0 ? 0.8 : 1.6;
+                        c.mesh.rotation.y = Math.PI;
+                    }
+                } else if (c.state === 'buying') {
+                    animateCharacterLimbs(c.mesh, nowSec + i, 0.5, true);
+                    c.buyTimer -= effDt;
+                    if (c.buyTimer <= 0) {
+                        processCustomerPurchase(c, c.targetStall);
+                        c.state = 'leaving';
+                        c.bubbleEl.style.display = 'none';
+                    }
+                } else if (c.state === 'leaving') {
+                    const exitTarget = new THREE.Vector3(c.dirX * 26, 0.18, 2.5);
+                    const dir = exitTarget.sub(c.mesh.position);
+                    dir.y = 0;
+                    if (dir.length() > 0.5) {
+                        dir.normalize();
+                        c.mesh.position.addScaledVector(dir, 3.4 * effDt);
+                        c.mesh.rotation.y = Math.atan2(dir.x, dir.z);
+                        c.mesh.position.y = 0.18 + Math.abs(Math.sin(nowSec * 9 + i)) * 0.05;
+                        animateCharacterLimbs(c.mesh, nowSec + i, 1.1, false);
+                    } else {
+                        scene.remove(c.mesh);
+                        c.bubbleEl.remove();
+                        customers.splice(i, 1);
+                    }
+                }
+            }
+
+            // Update Delivery Riders
+            for (let i = riders.length - 1; i >= 0; i--) {
+                const r = riders[i];
+                if (r.state === 'arriving') {
+                    const targetX = r.stall.pos.x;
+                    const dx = targetX - r.mesh.position.x;
+                    if (Math.abs(dx) > 0.3) {
+                        r.mesh.position.x += Math.sign(dx) * 8.5 * effDt;
+                        r.mesh.rotation.y = dx > 0 ? Math.PI / 2 : -Math.PI / 2;
+                    } else {
+                        r.state = 'picking_up';
+                        r.pickupTimer = 1.2;
+                    }
+                } else if (r.state === 'picking_up') {
+                    r.pickupTimer -= effDt;
+                    if (r.pickupTimer <= 0) {
+                        const orderVal = Math.round((r.stall.basePrice * 1.8 + (r.stall.upgrades.combo ? 45 : 0)) / 5) * 5;
+                        r.stall.sales += orderVal;
+                        gameState.wallet += orderVal;
+                        gameState.totalMarketSales += orderVal;
+                        gameState.newCustomersServed += 1;
+                        sfx.playCoin();
+                        spawnFloatingCoin(r.stall.pos, `🛵 เดลิเวอรี่ +฿${orderVal}`, '#34d399');
+                        if (gameState.selectedStallIdx === r.stall.id) {
+                            document.getElementById('panel-stall-sales').textContent = `฿${r.stall.sales.toLocaleString()}`;
+                        }
+                        updateHUD();
+                        r.state = 'leaving';
+                    }
+                } else if (r.state === 'leaving') {
+                    r.mesh.position.x += 9.5 * effDt;
+                    r.mesh.rotation.y = Math.PI / 2;
+                    if (r.mesh.position.x > 26) {
+                        scene.remove(r.mesh);
+                        riders.splice(i, 1);
+                    }
+                }
+            }
+        }
+
+        function updateWorldOverlays() {
+            const wHalf = window.innerWidth * 0.5;
+            const hHalf = window.innerHeight * 0.5;
+
+            // Stall Nameplates & Urgent Action Buttons
+            STALLS_DATA.forEach((stall, idx) => {
+                const vis = stallVisuals[idx];
+                if (vis.nameLabelEl) {
+                    const p = stall.pos.clone().add(new THREE.Vector3(0, 3.7, 0)).project(camera);
+                    if (p.z > 1) vis.nameLabelEl.style.display = 'none';
+                    else {
+                        vis.nameLabelEl.style.display = 'block';
+                        vis.nameLabelEl.style.left = `${p.x * wHalf + wHalf}px`;
+                        vis.nameLabelEl.style.top = `${-p.y * hHalf + hHalf}px`;
+                    }
+                }
+                if (vis.actionBubbleEl && !vis.actionBubbleEl.classList.contains('hidden')) {
+                    const p = stall.pos.clone().add(new THREE.Vector3(0, 4.75, 0)).project(camera);
+                    if (p.z > 1) vis.actionBubbleEl.style.display = 'none';
+                    else {
+                        vis.actionBubbleEl.style.display = 'block';
+                        vis.actionBubbleEl.style.left = `${p.x * wHalf + wHalf}px`;
+                        vis.actionBubbleEl.style.top = `${-p.y * hHalf + hHalf}px`;
+                    }
+                }
+            });
+
+            // Garden & Kitchen Interactive Bubbles
+            if (gardenActionBubbleEl) {
+                const gp = GARDEN_SPOT.clone().add(new THREE.Vector3(0, 2.7, -2.2)).project(camera);
+                if (gp.z > 1) gardenActionBubbleEl.style.display = 'none';
+                else {
+                    gardenActionBubbleEl.style.display = 'block';
+                    gardenActionBubbleEl.style.left = `${gp.x * wHalf + wHalf}px`;
+                    gardenActionBubbleEl.style.top = `${-gp.y * hHalf + hHalf}px`;
+                }
+            }
+            if (kitchenActionBubbleEl) {
+                const kp = KITCHEN_SPOT.clone().add(new THREE.Vector3(0, 3.8, -2.5)).project(camera);
+                if (kp.z > 1) kitchenActionBubbleEl.style.display = 'none';
+                else {
+                    kitchenActionBubbleEl.style.display = 'block';
+                    kitchenActionBubbleEl.style.left = `${kp.x * wHalf + wHalf}px`;
+                    kitchenActionBubbleEl.style.top = `${-kp.y * hHalf + hHalf}px`;
+                }
+            }
+
+            // Customer Need / Thought Bubbles
+            customers.forEach(c => {
+                if (!c.bubbleEl || c.bubbleEl.style.display === 'none') return;
+                const p = c.mesh.position.clone().add(new THREE.Vector3(0, 2.35, 0)).project(camera);
+                if (p.z > 1 || Math.abs(c.mesh.position.x) > 16) {
+                    c.bubbleEl.style.opacity = '0';
+                } else {
+                    c.bubbleEl.style.opacity = '1';
+                    c.bubbleEl.style.left = `${p.x * wHalf + wHalf}px`;
+                    c.bubbleEl.style.top = `${-p.y * hHalf + hHalf}px`;
+                }
+            });
+        }
+
+        function updateHUD() {
+            document.getElementById('hud-wallet').textContent = `฿${gameState.wallet.toLocaleString()}`;
+            document.getElementById('hud-total-sales').textContent = `฿${gameState.totalMarketSales.toLocaleString()}`;
+            document.getElementById('hud-new-customers').textContent = gameState.newCustomersServed;
+            document.getElementById('hud-popularity').textContent = `${gameState.popularity}%`;
+            document.getElementById('hud-popularity-bar').style.width = `${gameState.popularity}%`;
+            document.getElementById('hud-veggies').textContent = gameState.harvestedVeggies;
+            document.getElementById('hud-dishes').textContent = gameState.cookedDishes;
+
+            const deliverBtn = document.getElementById('btn-deliver-stock');
+            const totalStock = gameState.harvestedVeggies + gameState.cookedDishes;
+            if (totalStock > 0) {
+                deliverBtn.classList.remove('hidden');
+                document.getElementById('btn-deliver-label').textContent = `ส่งของ (${totalStock})`;
+            } else {
+                deliverBtn.classList.add('hidden');
+            }
+
+            renderStallUpgradesList(gameState.selectedStallIdx);
+        }
+
+        function selectStall(idx, moveCam = false) {
+            gameState.selectedStallIdx = idx;
+            const stall = STALLS_DATA[idx];
+
+            gameState.helperTargetPos.copy(stall.pos).add(new THREE.Vector3(0, 0.22, 2.4));
+            if (gameState.harvestedVeggies > 0 || gameState.cookedDishes > 0) {
+                gameState.helperTask = 'to_stall';
+            } else {
+                gameState.helperTask = 'idle';
+            }
+
+            document.querySelectorAll('.stall-tab').forEach((tab, tIdx) => {
+                if (tIdx === idx) {
+                    tab.className = 'stall-tab px-2.5 py-1 rounded-xl text-[11px] font-bold bg-amber-500 text-slate-950 whitespace-nowrap cursor-pointer shadow';
+                } else {
+                    tab.className = 'stall-tab px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-800 text-slate-300 whitespace-nowrap cursor-pointer';
+                }
+            });
+
+            if (moveCam) {
+                const isPortrait = window.innerHeight > window.innerWidth;
+                gameState.cameraTargetPos.copy(stall.pos).add(new THREE.Vector3(0, isPortrait ? 10.5 : 8.5, isPortrait ? 14 : 11.5));
+                gameState.cameraLookAt.copy(stall.pos).add(new THREE.Vector3(0, 1.2, 0));
+                gameState.isCameraTransitioning = true;
+            }
+
+            document.getElementById('panel-stall-icon').textContent = stall.icon;
+            document.getElementById('panel-stall-name').textContent = stall.name;
+            document.getElementById('panel-stall-sales').textContent = `฿${stall.sales.toLocaleString()}`;
+
+            const allSolved = Object.values(stall.upgrades).every(Boolean);
+            const probEl = document.getElementById('panel-stall-problem');
+            if (allSolved) {
+                probEl.textContent = `✨ ${stall.solvedText}`;
+                probEl.className = 'text-[11px] text-emerald-300 truncate';
+            } else {
+                probEl.textContent = `⚠️ ${stall.problemText}`;
+                probEl.className = 'text-[11px] text-rose-300 truncate';
+            }
+
+            renderStallUpgradesList(idx);
+        }
+
+        function renderStallUpgradesList(idx) {
+            const stall = STALLS_DATA[idx];
+            const grid = document.getElementById('panel-upgrades-grid');
+            grid.innerHTML = '';
+
+            UPGRADE_DEFS.forEach(upg => {
+                const unlocked = stall.upgrades[upg.id];
+                const canAfford = gameState.wallet >= upg.cost;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.disabled = unlocked || !canAfford;
+                btn.className = `game-btn p-2 rounded-2xl border text-left flex flex-col justify-between transition cursor-pointer ${
+                    unlocked
+                        ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
+                        : canAfford
+                            ? 'bg-slate-800/95 border-slate-600 hover:border-amber-400 text-white'
+                            : 'bg-slate-900/70 border-slate-800 text-slate-400'
+                }`;
+
+                btn.innerHTML = `
+                    <div class="flex items-center justify-between w-full mb-1">
+                        <span class="text-base">${upg.icon}</span>
+                        <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                            unlocked ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-400/20 text-amber-300'
+                        }">
+                            ${unlocked ? '✓ ติดตั้งแล้ว' : `฿${upg.cost}`}
+                        </span>
+                    </div>
+                    <div class="text-[11px] font-bold leading-tight">${upg.name}</div>
+                    <div class="text-[9px] text-slate-400 leading-tight mt-0.5">${upg.desc}</div>
+                `;
+
+                if (!unlocked) {
+                    btn.addEventListener('click', () => purchaseUpgrade(idx, upg.id));
+                }
+                grid.appendChild(btn);
+            });
+        }
+
+        function endGame() {
+            gameState.ended = true;
+            const success = gameState.totalMarketSales >= GOAL_SALES || gameState.newCustomersServed >= GOAL_NEW_CUSTOMERS;
+            document.getElementById('end-badge-icon').textContent = success ? '🏆' : '🌟';
+            document.getElementById('end-title').textContent = success ? 'กู้ชีพตลาดชุมชนสำเร็จ!' : 'จบภารกิจพัฒนาตลาด 5 วัน!';
+            document.getElementById('end-subtitle').textContent = success
+                ? 'พ่อค้าแม่ค้ากลับมามียอดขายพุ่งสูง และดึงดูดลูกค้ากลุ่มใหม่เข้าสู่ชุมชนได้สำเร็จ'
+                : 'ตลาดเริ่มฟื้นตัวแล้ว ลองอัปเกรด QR จ่ายและเชียร์ขายลูกค้าให้มากขึ้นในรอบหน้า!';
+            document.getElementById('end-sales').textContent = `฿${gameState.totalMarketSales.toLocaleString()}`;
+            document.getElementById('end-customers').textContent = `${gameState.newCustomersServed} คน`;
+            document.getElementById('end-wallet').textContent = `฿${gameState.wallet.toLocaleString()}`;
+            document.getElementById('end-popularity').textContent = `${gameState.popularity}%`;
+
+            const modal = document.getElementById('modal-end');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        // ==========================================
+        // 11. TOUCH & POINTER INTERACTION HANDLERS
+        // ==========================================
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        let pointerDownPos = { x: 0, y: 0 };
+
+        renderer.domElement.addEventListener('pointerdown', (e) => {
+            pointerDownPos = { x: e.clientX, y: e.clientY };
+        });
+
+        renderer.domElement.addEventListener('pointerup', (e) => {
+            const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+            if (moveDist > 14) return;
+
+            pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+            pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(pointer, camera);
+
+            const hits = raycaster.intersectObjects(clickableStallMeshes, false);
+            if (hits.length > 0) {
+                const stallIdx = hits[0].object.userData.stallIdx;
+                selectStall(stallIdx, true);
+                sfx.playBoost();
+            }
+        });
+
+        // Mobile Drawer Expand/Collapse Toggle
+        let isDrawerCollapsed = false;
+        const btnToggleDrawer = document.getElementById('btn-toggle-drawer');
+        const drawerExpandable = document.getElementById('drawer-expandable');
+        btnToggleDrawer.addEventListener('click', () => {
+            isDrawerCollapsed = !isDrawerCollapsed;
+            drawerExpandable.classList.toggle('hidden', isDrawerCollapsed);
+            btnToggleDrawer.textContent = isDrawerCollapsed ? '▲ เปิดแผง' : '▼ ย่อแผง';
+        });
+
+        // Stall Tabs (Quick Switcher 1-4)
+        document.querySelectorAll('.stall-tab').forEach(btn => {
+            btn.addEventListener('click', () => {
+                selectStall(parseInt(btn.dataset.stallIdx), true);
+            });
+        });
+
+        // Deliver Fresh Harvest / Cooked Dishes Button
+        document.getElementById('btn-deliver-stock').addEventListener('click', () => {
+            const stall = STALLS_DATA[gameState.selectedStallIdx];
+            gameState.helperTargetPos.copy(stall.pos).add(new THREE.Vector3(0, 0.22, 2.4));
+            gameState.helperTask = 'to_stall';
+            gameState.cameraTargetPos.copy(stall.pos).add(new THREE.Vector3(0, 8.5, 11.5));
+            gameState.cameraLookAt.copy(stall.pos).add(new THREE.Vector3(0, 1.2, 0));
+            gameState.isCameraTransitioning = true;
+        });
+
+        // Active Help / Boost Button (Supports Rapid Tap & Hold-to-Help)
+        const btnHelpStall = document.getElementById('btn-help-stall');
+        let helpHoldInterval = null;
+        btnHelpStall.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            triggerStallBoost(gameState.selectedStallIdx);
+            clearInterval(helpHoldInterval);
+            helpHoldInterval = setInterval(() => {
+                triggerStallBoost(gameState.selectedStallIdx);
+            }, 420);
+        });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(evtName => {
+            btnHelpStall.addEventListener(evtName, () => clearInterval(helpHoldInterval));
+        });
+
+        // Camera Overview Reset
+        function setOverviewCamera() {
+            const isPortrait = window.innerHeight > window.innerWidth;
+            gameState.cameraTargetPos.set(0, isPortrait ? 22 : 17, isPortrait ? 29 : 23);
+            gameState.cameraLookAt.set(0, 1.2, -3.5);
+            gameState.isCameraTransitioning = true;
+        }
+        document.getElementById('btn-reset-cam').addEventListener('click', setOverviewCamera);
+
+        // Speed Toggle (1x -> 2x -> Pause)
+        const speedBtn = document.getElementById('btn-speed');
+        speedBtn.addEventListener('click', () => {
+            if (gameState.speed === 1) {
+                gameState.speed = 2;
+                speedBtn.textContent = '⏩ 2x';
+            } else if (gameState.speed === 2) {
+                gameState.speed = 0;
+                speedBtn.textContent = '⏸ พัก';
+            } else {
+                gameState.speed = 1;
+                speedBtn.textContent = '▶️ 1x';
+            }
+        });
+
+        // Sound Toggle
+        const soundBtn = document.getElementById('btn-sound');
+        soundBtn.addEventListener('click', () => {
+            sfx.enabled = !sfx.enabled;
+            soundBtn.textContent = sfx.enabled ? '🔊' : '🔇';
+        });
+
+        // Start & Restart Game
+        document.getElementById('btn-start-game').addEventListener('click', () => {
+            sfx.init();
+            sfx.playUpgrade();
+            document.getElementById('modal-start').classList.add('hidden');
+            gameState.started = true;
+            setOverviewCamera();
+            spawnCustomer();
+            spawnCustomer();
+        });
+
+        document.getElementById('btn-restart-game').addEventListener('click', () => {
+            location.reload();
+        });
+
+        // Rotating Helpful Tips
+        const TIPS = [
+            'แตะฟอง <b class="text-emerald-400">"🥬 เก็บผักสดจากสวน"</b> ด้านหลังตลาด แล้วแวะ <b class="text-orange-400">"🍳 ปรุงอาหารครัวกลาง"</b> มาส่งร้านค้า!',
+            'แตะปุ่ม <b class="text-emerald-400">"+แนะนำ"</b> บนหัวลูกค้าที่เดินผ่านเพื่อเชียร์ขายและรับโบนัส!',
+            'ลูกค้ากลุ่มใหม่ไม่พกเงินสด อัปเกรด <b class="text-sky-400">"สแกน QR จ่าย"</b> ให้ครบทั้ง 4 ร้าน!',
+            'กดรัวหรือกดค้างปุ่ม <b class="text-amber-400">"⚡ ช่วยขาย!"</b> เพื่อเร่งขาย 2 เท่า + รับทิปทันที!'
+        ];
+        let tipIdx = 0;
+        setInterval(() => {
+            tipIdx = (tipIdx + 1) % TIPS.length;
+            document.getElementById('game-tip-text').innerHTML = TIPS[tipIdx];
+        }, 7000);
+
+        // ==========================================
+        // 12. INITIALIZATION & ANIMATION LOOP
+        // ==========================================
+        let prevTime = performance.now();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const now = performance.now();
+            const dt = Math.min(0.1, (now - prevTime) * 0.001);
+            prevTime = now;
+
+            if (gameState.isCameraTransitioning) {
+                camera.position.lerp(gameState.cameraTargetPos, 0.08);
+                controls.target.lerp(gameState.cameraLookAt, 0.08);
+                if (camera.position.distanceTo(gameState.cameraTargetPos) < 0.15) {
+                    gameState.isCameraTransitioning = false;
+                }
+            }
+
+            controls.update();
+            updateSimulation(dt);
+            updateWorldOverlays();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        window.onload = function () {
+            buildEnvironment();
+            buildStallsAndHelper();
+            createStallOverlays();
+            selectStall(0, false);
+            updateHUD();
+            animate();
+        };
+    </script>
+</body>
+</html>
